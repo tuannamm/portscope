@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/tuannamm/portscope/internal/action"
 	"github.com/tuannamm/portscope/internal/kill"
 	"github.com/tuannamm/portscope/internal/model"
 	"github.com/tuannamm/portscope/internal/scan"
@@ -95,7 +96,7 @@ func run(args []string) error {
 		args = args[1:]
 	}
 	if cmd == "ui" {
-		return fmt.Errorf("ui is reserved for a future release")
+		return runUI(args)
 	}
 	if cmd == "kill" {
 		return runKill(args)
@@ -219,11 +220,18 @@ func runKillWith(args []string, scanner func(context.Context) (model.Result, err
 	for _, w := range r.Warnings {
 		fmt.Fprintln(os.Stderr, "Note:", w)
 	}
-	holders := map[int]model.Holder{}
-	for _, s := range r.Sockets {
-		if s.Port == target {
+	var holders []model.Holder
+	if target == 0 {
+		h := sys.Lookup(*pid)
+		holders = []model.Holder{h}
+		fmt.Fprintf(os.Stderr, "PID %d %s user %s start %s\n", h.PID, val(h.Name), val(h.User), val(h.Start))
+		fmt.Fprintf(os.Stderr, "  executable: %s; argv: %s\n", val(h.Executable), val(h.Argv))
+	} else {
+		for _, s := range r.Sockets {
+			if s.Port != target {
+				continue
+			}
 			for _, h := range s.Holders {
-				holders[h.PID] = h
 				fmt.Fprintf(os.Stderr, "port %d %s%s %s: PID %d %s user %s start %s\n", s.Port, s.Proto, s.Family, s.Address, h.PID, val(h.Name), val(h.User), val(h.Start))
 				fmt.Fprintf(os.Stderr, "  executable: %s; argv: %s\n", val(h.Executable), val(h.Argv))
 				if h.ReportedOnly {
@@ -231,59 +239,40 @@ func runKillWith(args []string, scanner func(context.Context) (model.Result, err
 				}
 			}
 		}
-	}
-	if target == 0 {
-		h := sys.Lookup(*pid)
-		holders[*pid] = h
-		fmt.Fprintf(os.Stderr, "PID %d %s user %s start %s\n", h.PID, val(h.Name), val(h.User), val(h.Start))
-		fmt.Fprintf(os.Stderr, "  executable: %s; argv: %s\n", val(h.Executable), val(h.Argv))
-	} else {
-		if len(holders) == 0 {
-			return fmt.Errorf("port %d is not in use", target)
-		}
-		if len(holders) > 1 && *pid == 0 && !*all {
-			return fmt.Errorf("multiple holders; select --pid or --all-holders")
-		}
-		if *pid != 0 {
-			h, ok := holders[*pid]
-			if !ok {
-				return fmt.Errorf("PID %d is not a reported holder of port %d", *pid, target)
-			}
-			holders = map[int]model.Holder{*pid: h}
+		var err error
+		if holders, err = action.ResolvePort(r, target, *pid, *all); err != nil {
+			return err
 		}
 	}
+	holders, refused, warnings := action.Preflight(sys, holders, *allow)
 	var failures []string
-	for pid, h := range holders {
-		if err := kill.Check(sys, h, *allow); err != nil {
-			msg := fmt.Sprintf("PID %d refused: %v", pid, err)
-			fmt.Fprintln(os.Stderr, msg)
-			failures = append(failures, msg)
-			delete(holders, pid)
-		}
+	for _, rf := range refused {
+		msg := fmt.Sprintf("PID %d refused: %v", rf.Holder.PID, rf.Err)
+		fmt.Fprintln(os.Stderr, msg)
+		failures = append(failures, msg)
 	}
 	if len(holders) == 0 {
 		return fmt.Errorf("%s", strings.Join(failures, "; "))
 	}
-	for _, h := range holders {
-		if h.Name.Value == "com.docker.backend" || strings.Contains(h.Executable.Value, "com.docker.backend") {
-			fmt.Fprintln(os.Stderr, "WARNING: killing Docker backend stops Docker as a whole, not just one container.")
-		}
+	for range warnings {
+		fmt.Fprintln(os.Stderr, "WARNING: killing Docker backend stops Docker as a whole, not just one container.")
 	}
 	if !*yes && !ask("Send SIGTERM to selected process(es)?") {
 		return fmt.Errorf("cancelled")
 	}
 	for _, h := range holders {
-		if e := kill.Send(sys, h, syscall.SIGTERM, *allow); e != nil {
-			failures = append(failures, fmt.Sprintf("PID %d SIGTERM: %v", h.PID, e))
+		o := action.Terminate(context.Background(), sys, h, syscall.SIGTERM, *timeout, *allow)
+		if !o.Signalled {
+			failures = append(failures, fmt.Sprintf("PID %d SIGTERM: %v", h.PID, o.Err))
 			continue
 		}
 		fmt.Fprintf(os.Stderr, "PID %d: SIGTERM sent\n", h.PID)
-		if e := kill.Wait(context.Background(), sys, h, *timeout); e != nil {
+		if !o.Exited {
 			if !*force && !ask(fmt.Sprintf("PID %d still running; send SIGKILL?", h.PID)) {
 				failures = append(failures, fmt.Sprintf("PID %d still running", h.PID))
 				continue
 			}
-			if e = kill.Send(sys, h, syscall.SIGKILL, *allow); e != nil {
+			if e := action.Signal(sys, h, syscall.SIGKILL, *allow); e != nil {
 				failures = append(failures, fmt.Sprintf("PID %d SIGKILL: %v", h.PID, e))
 			} else {
 				fmt.Fprintf(os.Stderr, "PID %d: SIGKILL sent\n", h.PID)

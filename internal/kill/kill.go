@@ -13,6 +13,28 @@ import (
 	"time"
 )
 
+// Sentinel kinds carried by errors from Check so callers can classify refusals
+// without parsing messages. Error text is unchanged from earlier releases.
+var (
+	ErrProtected       = errors.New("protected process")
+	ErrIdentityChanged = errors.New("process identity changed or unavailable")
+	ErrNotFound        = errors.New("process not found")
+)
+
+// Error is an error with a stable Kind and a human message.
+type Error struct {
+	Kind error
+	Msg  string
+}
+
+func (e *Error) Error() string { return e.Msg }
+func (e *Error) Unwrap() error { return e.Kind }
+
+// Errorf builds an *Error whose message is fmt.Sprintf(format, args...).
+func Errorf(kind error, format string, args ...any) error {
+	return &Error{Kind: kind, Msg: fmt.Sprintf(format, args...)}
+}
+
 type Signaller interface {
 	Lookup(int) model.Holder
 	Signal(int, syscall.Signal) error
@@ -51,29 +73,35 @@ func protected(path string) bool {
 }
 func Check(s Signaller, original model.Holder, allowSystem bool) error {
 	if original.PID <= 1 {
-		return errors.New("refusing PID 1 or lower")
+		return Errorf(ErrProtected, "refusing PID 1 or lower")
 	}
 	if original.Start.Reason != "" || original.Start.Value.IsZero() {
 		if x, ok := s.(interface{ Exists(int) (bool, error) }); ok {
 			if exists, err := x.Exists(original.PID); err == nil && !exists {
-				return fmt.Errorf("PID %d not found", original.PID)
+				return Errorf(ErrNotFound, "PID %d not found", original.PID)
 			}
 		}
-		return errors.New("original start time unavailable")
+		return Errorf(ErrIdentityChanged, "original start time unavailable")
 	}
 	now := s.Lookup(original.PID)
 	if now.Start.Reason != "" || now.Start.Value.IsZero() {
-		return fmt.Errorf("process disappeared or identity unavailable: %s", now.Start.Reason)
+		kind := ErrIdentityChanged
+		if x, ok := s.(interface{ Exists(int) (bool, error) }); ok {
+			if exists, err := x.Exists(original.PID); err == nil && !exists {
+				kind = ErrNotFound
+			}
+		}
+		return Errorf(kind, "process disappeared or identity unavailable: %s", now.Start.Reason)
 	}
 	if !now.Start.Value.Equal(original.Start.Value) {
-		return errors.New("PID identity changed")
+		return Errorf(ErrIdentityChanged, "PID identity changed")
 	}
 	if !allowSystem {
 		if now.Executable.Reason != "" || !filepath.IsAbs(now.Executable.Value) {
-			return errors.New("executable unavailable; cannot verify system protection")
+			return Errorf(ErrProtected, "executable unavailable; cannot verify system protection")
 		}
 		if protected(now.Executable.Value) {
-			return errors.New("refusing protected system executable; use --allow-system to override")
+			return Errorf(ErrProtected, "refusing protected system executable; use --allow-system to override")
 		}
 	}
 	return nil
