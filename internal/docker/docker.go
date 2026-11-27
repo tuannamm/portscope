@@ -62,7 +62,7 @@ func socketCandidates(host, home string) ([]string, error) {
 	}
 	var paths []string
 	if home != "" {
-		paths = append(paths, filepath.Join(home, ".docker/run/docker.sock"), filepath.Join(home, ".orbstack/run/docker.sock"), filepath.Join(home, ".colima/default/docker.sock"))
+		paths = append(paths, filepath.Join(home, ".docker/run/docker.sock"), filepath.Join(home, ".orbstack/run/docker.sock"), filepath.Join(home, ".colima/default/docker.sock"), filepath.Join(home, ".rd/docker.sock"))
 	}
 	return append(paths, "/var/run/docker.sock"), nil
 }
@@ -139,16 +139,27 @@ func discoverSocket(ctx context.Context, path string) ([]Mapping, error) {
 	return ms, nil
 }
 
-// Match returns mappings compatible with a scanner socket. family is "4", "6",
-// or "46"; in particular, "46" makes the IPv6 wildcard cover IPv4 too.
-// A wildcard on either side covers addresses in its own family.
-func Match(ms []Mapping, proto, family, address string, port int) []Mapping {
+// MatchResult identifies a mapping and whether its address exactly matched the
+// scanner socket. A non-exact result is inferred from a scanner wildcard.
+type MatchResult struct {
+	Mapping Mapping
+	Exact   bool
+}
+
+// Match returns exact address matches first, or inferred wildcard coverage when
+// there are no exact matches. Callers MUST apply it only to sockets whose holder
+// is a Docker port-forwarding backend; address and port alone do not prove ownership.
+// family is "4", "6", or "46"; "46" lets an IPv6 wildcard cover IPv4 too.
+func Match(ms []Mapping, proto, family, address string, port int) []MatchResult {
 	scan, err := netip.ParseAddr(address)
 	if err != nil {
 		return nil
 	}
 	scan = scan.Unmap()
-	var out []Mapping
+	if scan.Is4() && family != "4" && family != "46" || scan.Is6() && family != "6" && family != "46" {
+		return nil
+	}
+	var exact, inferred []MatchResult
 	for _, m := range ms {
 		if m.Proto != proto || m.HostPort != port {
 			continue
@@ -158,16 +169,53 @@ func Match(ms []Mapping, proto, family, address string, port int) []Mapping {
 			continue
 		}
 		ip = ip.Unmap()
-		if scan.Is4() && family != "4" && family != "46" || scan.Is6() && family != "6" && family != "46" {
+		if scan == ip {
+			exact = append(exact, MatchResult{Mapping: m, Exact: true})
 			continue
 		}
-		if scan.Is4() == ip.Is4() {
-			if scan == ip || scan.IsUnspecified() || ip.IsUnspecified() {
-				out = append(out, m)
-			}
-		} else if scan.Is6() && scan.IsUnspecified() && family == "46" && ip.Is4() {
-			out = append(out, m)
+		if scan.IsUnspecified() && (scan.Is4() == ip.Is4() || scan.Is6() && family == "46" && ip.Is4()) {
+			inferred = append(inferred, MatchResult{Mapping: m})
 		}
 	}
+	if len(exact) > 0 {
+		return exact
+	}
+	return inferred
+}
+
+// Deduplicate returns one result per container ID, retaining the first result,
+// except that an exact result takes precedence over an inferred one. Results
+// without an ID are retained because their identity cannot be established.
+func Deduplicate(results []MatchResult) []MatchResult {
+	var out []MatchResult
+	seen := make(map[string]int)
+	for _, r := range results {
+		id := r.Mapping.Container.ID
+		if id == "" {
+			out = append(out, r)
+			continue
+		}
+		if i, ok := seen[id]; ok {
+			if r.Exact && !out[i].Exact {
+				out[i] = r
+			}
+			continue
+		}
+		seen[id] = len(out)
+		out = append(out, r)
+	}
 	return out
+}
+
+// IsBackend recognizes known port-forwarding executable basenames. This is a
+// heuristic, not proof of ownership; callers should use the executable path.
+// com.docker.backend was verified on this Mac. UNVERIFIED locally: vpnkit-bridge,
+// OrbStack, OrbStack Helper, rancher-desktop, lima-hostagent, limactl and colima.
+// Generic ssh is deliberately excluded: it also serves unrelated connections.
+func IsBackend(executable string) bool {
+	switch filepath.Base(executable) {
+	case "com.docker.backend", "vpnkit-bridge", "OrbStack", "OrbStack Helper", "rancher-desktop", "lima-hostagent", "limactl", "colima":
+		return true
+	}
+	return false
 }

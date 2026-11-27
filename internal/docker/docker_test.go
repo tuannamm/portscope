@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -64,7 +65,7 @@ func TestSocketCandidates(t *testing.T) {
 		}
 	}
 	paths, err := socketCandidates("", "/home/user")
-	if err != nil || len(paths) != 4 || paths[0] != "/home/user/.docker/run/docker.sock" || paths[3] != "/var/run/docker.sock" {
+	if err != nil || len(paths) != 5 || paths[0] != "/home/user/.docker/run/docker.sock" || paths[3] != "/home/user/.rd/docker.sock" || paths[4] != "/var/run/docker.sock" {
 		t.Fatalf("%v %v", paths, err)
 	}
 }
@@ -72,19 +73,46 @@ func TestMatch(t *testing.T) {
 	ms := []Mapping{{Proto: "tcp", HostIP: "0.0.0.0", HostPort: 80}, {Proto: "tcp", HostIP: "::", HostPort: 80}, {Proto: "tcp", HostIP: "127.0.0.1", HostPort: 80}, {Proto: "tcp", HostIP: "192.0.2.1", HostPort: 80}, {Proto: "udp", HostIP: "127.0.0.1", HostPort: 80}}
 	for _, tt := range []struct {
 		proto, family, address string
-		want                   []int
+		input                  []Mapping
+		want                   []MatchResult
 	}{
-		{"tcp", "4", "0.0.0.0", []int{0, 2, 3}}, {"tcp", "6", "::", []int{1}}, {"tcp", "46", "::", []int{0, 1, 2, 3}}, {"tcp", "4", "127.0.0.1", []int{0, 2}}, {"tcp", "6", "::1", []int{1}}, {"udp", "4", "127.0.0.1", []int{4}}, {"tcp", "4", "bad", nil},
+		{"tcp", "4", "0.0.0.0", ms, []MatchResult{{ms[0], true}}},
+		{"tcp", "6", "::", ms, []MatchResult{{ms[1], true}}},
+		{"tcp", "46", "::", ms, []MatchResult{{ms[1], true}}},
+		{"tcp", "4", "127.0.0.1", ms, []MatchResult{{ms[2], true}}},
+		{"tcp", "4", "127.0.0.1", ms[:1], nil},
+		{"tcp", "6", "::1", ms, nil},
+		{"udp", "4", "127.0.0.1", ms, []MatchResult{{ms[4], true}}},
+		{"tcp", "46", "::", ms[2:4], []MatchResult{{ms[2], false}, {ms[3], false}}},
+		{"tcp", "6", "::", ms[2:4], nil},
+		{"tcp", "4", "0.0.0.0", ms[2:4], []MatchResult{{ms[2], false}, {ms[3], false}}},
+		{"tcp", "4", "bad", ms, nil},
 	} {
-		got := Match(ms, tt.proto, tt.family, tt.address, 80)
-		if len(got) != len(tt.want) {
-			t.Errorf("%+v: %+v", tt, got)
-			continue
+		got := Match(tt.input, tt.proto, tt.family, tt.address, 80)
+		if !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%s %s %s: got %+v want %+v", tt.proto, tt.family, tt.address, got, tt.want)
 		}
-		for i, index := range tt.want {
-			if got[i] != ms[index] {
-				t.Errorf("%+v: %+v", tt, got)
-			}
+	}
+}
+func TestIsBackend(t *testing.T) {
+	for _, name := range []string{"/Applications/Docker.app/Contents/MacOS/com.docker.backend", "vpnkit-bridge", "OrbStack", "OrbStack Helper", "rancher-desktop", "lima-hostagent", "limactl", "colima"} {
+		if !IsBackend(name) {
+			t.Errorf("not recognized: %s", name)
 		}
+	}
+	for _, name := range []string{"", "ssh", "/usr/bin/node", "fake-com.docker.backend"} {
+		if IsBackend(name) {
+			t.Errorf("unexpected backend: %s", name)
+		}
+	}
+}
+func TestDeduplicate(t *testing.T) {
+	a := MatchResult{Mapping: Mapping{Container: Container{ID: "a"}}}
+	b := a
+	b.Exact = true
+	anonymous := MatchResult{}
+	got := Deduplicate([]MatchResult{a, b, anonymous, anonymous})
+	if !reflect.DeepEqual(got, []MatchResult{b, anonymous, anonymous}) {
+		t.Fatalf("%+v", got)
 	}
 }

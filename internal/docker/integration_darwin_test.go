@@ -28,6 +28,7 @@ func TestDockerIntegration(t *testing.T) {
 		t.Skipf("docker CLI unavailable: %v: %s", err, out)
 	}
 	t.Logf("socket: %s\nDiscover: %+v\ndocker ps:\n%s", src.Socket, ms, out)
+	t.Logf("Match(tcp, 46, ::, 6379): %+v", Match(ms, "tcp", "46", "::", 6379))
 	// Docker's CLI compacts consecutive ports into ranges; expand them for comparison.
 	bindings := regexp.MustCompile(`(\[[^]]+\]|[0-9.]+):(\d+)(?:-(\d+))?->(\d+)(?:-(\d+))?/(tcp|udp|sctp)`)
 	expected := map[string]bool{}
