@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PortScope</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#ports-table">Skip to ports table</a>
+
+  <div class="app-shell">
+    <header class="topbar" role="banner">
+      <div class="topbar-row topbar-brand-row">
+        <div class="brand">
+          <img class="brand-icon" src="favicon.svg" alt="" width="24" height="24">
+          <h1 class="brand-title">PortScope</h1>
+          <span id="meta-version" class="meta-pill" hidden></span>
+          <span id="meta-user" class="meta-pill meta-pill-subtle" hidden></span>
+        </div>
+
+        <div class="status-cluster">
+          <span id="scan-status" class="scan-status" aria-live="polite">Waiting for scan…</span>
+          <button
+            id="auto-refresh-btn"
+            type="button"
+            class="btn btn-toggle"
+            aria-pressed="true"
+            title="Toggle automatic refresh"
+          >
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="auto-refresh-label">Auto 3s</span>
+          </button>
+          <button
+            id="manual-refresh-btn"
+            type="button"
+            class="btn btn-secondary"
+            title="Refresh now (r)"
+          >
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      <div class="topbar-row topbar-controls-row" role="search" aria-label="Filter listening ports">
+        <div class="search-wrap">
+          <label class="sr-only" for="search-input">Search ports, processes, apps, projects, or arguments</label>
+          <input
+            id="search-input"
+            class="search-input"
+            type="search"
+            placeholder="Search port, process, app, path, argv… (/)"
+            autocomplete="off"
+            spellcheck="false"
+          >
+          <button
+            id="search-clear-btn"
+            type="button"
+            class="search-clear-btn"
+            aria-label="Clear search"
+            hidden
+          >×</button>
+        </div>
+
+        <div class="filter-group" role="group" aria-label="Protocol and owner filters">
+          <button id="filter-tcp" type="button" class="btn btn-filter" aria-pressed="false">TCP</button>
+          <button id="filter-udp" type="button" class="btn btn-filter" aria-pressed="false">UDP</button>
+          <button id="filter-mine" type="button" class="btn btn-filter" aria-pressed="false">Mine</button>
+        </div>
+
+        <div id="row-count" class="row-count" aria-live="polite"></div>
+      </div>
+    </header>
+
+    <section id="warnings-banner" class="banner banner-warning" role="region" aria-label="Scan warnings" hidden>
+      <div class="banner-body">
+        <strong class="banner-title">Scan warnings</strong>
+        <ul id="warnings-list" class="banner-list"></ul>
+      </div>
+      <button id="warnings-dismiss-btn" type="button" class="btn btn-ghost btn-sm" aria-label="Dismiss warnings">Dismiss</button>
+    </section>
+
+    <section id="connection-banner" class="banner banner-error" role="alert" hidden>
+      <div class="banner-body">
+        <strong id="connection-banner-title" class="banner-title">Connection issue</strong>
+        <p id="connection-banner-message" class="banner-text"></p>
+      </div>
+      <button id="connection-retry-btn" type="button" class="btn btn-secondary btn-sm">Retry</button>
+    </section>
+
+    <section id="refusal-banner" class="banner banner-refusal" role="alert" hidden>
+      <div class="banner-body">
+        <strong id="refusal-title" class="banner-title">Termination refused</strong>
+        <p id="refusal-message" class="banner-text"></p>
+        <div id="refusal-cli-wrap" class="cli-hint-wrap" hidden>
+          <span class="cli-hint-label">Use the CLI to override:</span>
+          <code id="refusal-cli-cmd" class="cli-hint-code"></code>
+          <button id="refusal-copy-btn" type="button" class="btn btn-secondary btn-sm">Copy</button>
+        </div>
+      </div>
+      <button id="refusal-dismiss-btn" type="button" class="btn btn-ghost btn-sm" aria-label="Dismiss notice">Dismiss</button>
+    </section>
+
+    <main id="main-content" class="main-layout">
+      <section id="state-screen" class="state-screen" role="status" aria-live="polite" hidden>
+        <div class="state-card">
+          <h2 id="state-title" class="state-title"></h2>
+          <p id="state-message" class="state-message"></p>
+          <pre id="state-code" class="state-code" hidden></pre>
+          <div id="state-actions" class="state-actions"></div>
+        </div>
+      </section>
+
+      <section id="table-panel" class="table-panel" aria-label="Listening sockets">
+        <div id="table-scroll" class="table-scroll">
+          <table id="ports-table" class="ports-table" aria-describedby="table-footnote">
+            <thead>
+              <tr>
+                <th scope="col" class="col-port">PORT</th>
+                <th scope="col" class="col-proto">PROTO</th>
+                <th scope="col" class="col-addr">ADDR</th>
+                <th scope="col" class="col-pid">PID</th>
+                <th scope="col" class="col-process">PROCESS</th>
+                <th scope="col" class="col-app">APP</th>
+                <th scope="col" class="col-project">PROJECT</th>
+                <th scope="col" class="col-user">USER</th>
+                <th scope="col" class="col-action"><span class="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody id="ports-tbody"></tbody>
+          </table>
+
+          <div id="empty-state" class="empty-state" hidden>
+            <p id="empty-state-title" class="empty-state-title"></p>
+            <p id="empty-state-message" class="empty-state-message"></p>
+            <button id="empty-clear-filters-btn" type="button" class="btn btn-secondary" hidden>Clear filters</button>
+          </div>
+        </div>
+
+        <footer id="table-footnote" class="table-footnote">
+          <span id="reported-only-note" hidden>* Reported owner; holder list may be incomplete.</span>
+          <span>Results are point-in-time snapshots. Click a row for process details.</span>
+        </footer>
+      </section>
+
+      <aside
+        id="detail-drawer"
+        class="detail-drawer"
+        aria-label="Process details"
+        hidden
+      >
+        <div class="drawer-header">
+          <div class="drawer-title-group">
+            <div class="drawer-title-line">
+              <h2 id="drawer-process-name" class="drawer-title"></h2>
+              <span
+                id="drawer-reported-badge"
+                class="reported-badge"
+                title="Reported owner; holder list may be incomplete"
+                hidden
+              >*</span>
+            </div>
+            <p id="drawer-socket-summary" class="drawer-subtitle"></p>
+          </div>
+          <div class="drawer-header-actions">
+            <button id="drawer-kill-btn" type="button" class="btn btn-danger btn-sm">Kill</button>
+            <button id="drawer-close-btn" type="button" class="btn btn-ghost btn-icon" aria-label="Close details">×</button>
+          </div>
+        </div>
+
+        <div id="drawer-stale-banner" class="drawer-notice drawer-notice-muted" hidden>
+          This holder is no longer present in the latest scan.
+        </div>
+
+        <div id="drawer-reported-banner" class="drawer-notice drawer-notice-info" hidden>
+          Reported owner; holder list may be incomplete.
+        </div>
+
+        <div class="drawer-body">
+          <dl id="drawer-fields" class="detail-grid"></dl>
+
+          <div class="detail-argv-section">
+            <div class="detail-argv-header">
+              <span class="detail-label">Argv</span>
+              <span id="drawer-argv-note" class="field-note" hidden></span>
+            </div>
+            <pre id="drawer-argv-pre" class="argv-block"><code id="drawer-argv-code"></code></pre>
+            <p id="drawer-argv-reason" class="field-reason" hidden></p>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <div id="modal-backdrop" class="modal-backdrop" hidden>
+    <div
+      id="kill-dialog"
+      class="modal-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="kill-dialog-title"
+      aria-describedby="kill-dialog-desc"
+      tabindex="-1"
+    >
+      <div class="modal-header">
+        <h2 id="kill-dialog-title" class="modal-title">Terminate process?</h2>
+        <button id="kill-dialog-close" type="button" class="btn btn-ghost btn-icon" aria-label="Close dialog">×</button>
+      </div>
+
+      <div class="modal-body">
+        <p id="kill-dialog-desc" class="modal-desc"></p>
+
+        <div id="kill-dialog-warnings" class="modal-warnings" role="alert" hidden>
+          <p class="modal-warnings-heading">Warning</p>
+          <ul id="kill-dialog-warnings-list" class="modal-warnings-list"></ul>
+        </div>
+
+        <dl id="kill-dialog-details" class="modal-detail-grid"></dl>
+
+        <div id="kill-dialog-argv-wrap" class="modal-argv-wrap">
+          <span class="detail-label">Argv</span>
+          <pre class="argv-block argv-block-compact"><code id="kill-dialog-argv"></code></pre>
+        </div>
+
+        <p id="kill-dialog-error" class="modal-inline-error" role="alert" hidden></p>
+      </div>
+
+      <div class="modal-footer">
+        <button id="kill-cancel-btn" type="button" class="btn btn-secondary">Cancel</button>
+        <button id="kill-confirm-btn" type="button" class="btn btn-danger">Send SIGTERM</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="false"></div>
+</body>
+</html>
