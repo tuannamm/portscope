@@ -49,7 +49,7 @@ func Check(s Signaller, original model.Holder, allowSystem bool) error {
 		return errors.New("PID identity changed")
 	}
 	if !allowSystem {
-		if now.Executable.Reason != "" || now.Executable.Value == "" {
+		if now.Executable.Reason != "" || !filepath.IsAbs(now.Executable.Value) {
 			return errors.New("executable unavailable; cannot verify system protection")
 		}
 		if protected(now.Executable.Value) {

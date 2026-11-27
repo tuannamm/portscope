@@ -11,13 +11,20 @@ import (
 	"strings"
 )
 
+var columnOwner = regexp.MustCompile(`:([0-9]+)$`)
 var owner = regexp.MustCompile(`:([0-9]+)\s+[0-9a-fA-F]+\s+[0-9a-fA-F]+\s+[0-9a-fA-F]+\s+[0-9a-fA-F]+\s+[0-9a-fA-F]+\s+\d+\s+\d+\s+[0-9a-fA-F]+\s*$`)
 
 func parseNetstat(s string) ([]record, error) {
 	var out []record
+	bad := 0
+	ownerEnd := -1
 	sc := bufio.NewScanner(strings.NewReader(s))
 	for sc.Scan() {
 		line := sc.Text()
+		if i := strings.Index(line, "process:pid"); i >= 0 {
+			ownerEnd = i + len("process:pid")
+			continue
+		}
 		f := strings.Fields(line)
 		if len(f) < 5 || !(strings.HasPrefix(f[0], "tcp") || strings.HasPrefix(f[0], "udp")) {
 			continue
@@ -30,9 +37,25 @@ func parseNetstat(s string) ([]record, error) {
 		if proto == "tcp" && (len(f) < 6 || f[5] != "LISTEN") {
 			continue
 		}
-		m := owner.FindStringSubmatch(line)
+		if f[3] == "*.*" {
+			continue
+		} // Unbound UDP is outside this inventory.
+		var m []string
+		if ownerEnd > 0 && len(line) >= ownerEnd { // The column is right-aligned; tolerate names containing spaces.
+			prefix := strings.TrimRight(line[:ownerEnd], " ")
+			m = columnOwner.FindStringSubmatch(prefix)
+			// Some netstat versions shrink endpoint columns relative to their header.
+			// In that case use the anchored suffix format below.
+			if len(line) > ownerEnd && line[ownerEnd] != ' ' {
+				m = nil
+			}
+		}
 		if m == nil {
-			return nil, fmt.Errorf("cannot parse netstat owner: %s", line)
+			m = owner.FindStringSubmatch(line)
+		}
+		if m == nil {
+			bad++
+			continue
 		}
 		pid, _ := strconv.Atoi(m[1])
 		if pid <= 0 {
@@ -40,10 +63,15 @@ func parseNetstat(s string) ([]record, error) {
 		}
 		i := strings.LastIndexByte(f[3], '.')
 		if i < 0 {
-			return nil, fmt.Errorf("invalid endpoint %q", f[3])
+			bad++
+			continue
 		}
 		port, e := strconv.Atoi(f[3][i+1:])
-		if e != nil || port == 0 {
+		if e != nil || port < 0 || port > 65535 {
+			bad++
+			continue
+		}
+		if port == 0 {
 			continue
 		}
 		addr := f[3][:i]
@@ -62,11 +90,20 @@ func parseNetstat(s string) ([]record, error) {
 			}
 			if parsed := net.ParseIP(ip); parsed != nil {
 				addr = parsed.String() + zone
+			} else {
+				bad++
+				continue
 			}
 		}
 		out = append(out, record{Proto: proto, Family: family, Address: addr, Port: port, PID: pid, Reported: true})
 	}
-	return out, sc.Err()
+	if err := sc.Err(); err != nil {
+		return out, fmt.Errorf("netstat skipped %d malformed lines; read error: %w", bad, err)
+	}
+	if bad > 0 {
+		return out, fmt.Errorf("netstat skipped %d malformed lines", bad)
+	}
+	return out, nil
 }
 func inventory(ctx context.Context) ([]record, []string) {
 	var out []record
@@ -79,8 +116,7 @@ func inventory(ctx context.Context) ([]record, []string) {
 		}
 		r, e := parseNetstat(string(b))
 		if e != nil {
-			warnings = append(warnings, e.Error())
-			continue
+			warnings = append(warnings, p+": "+e.Error())
 		}
 		out = append(out, r...)
 	}

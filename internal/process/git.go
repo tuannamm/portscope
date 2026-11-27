@@ -31,8 +31,12 @@ func Branch(cwd string) (string, error) {
 				return "", e
 			}
 			h := strings.TrimSpace(string(b))
-			if strings.HasPrefix(h, "ref: refs/heads/") {
-				return strings.TrimPrefix(h, "ref: refs/heads/"), nil
+			if strings.HasPrefix(h, "ref:") {
+				ref := strings.TrimSpace(strings.TrimPrefix(h, "ref:"))
+				if ref == "" {
+					return "", fmt.Errorf("invalid symbolic HEAD")
+				}
+				return strings.TrimPrefix(ref, "refs/heads/"), nil
 			}
 			if len(h) >= 7 {
 				return h[:7], nil

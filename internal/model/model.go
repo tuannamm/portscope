@@ -3,6 +3,7 @@ package model
 import "time"
 
 type Value[T any] struct {
+	Note   string `json:"note,omitempty"`
 	Value  T      `json:"value"`
 	Reason string `json:"reason,omitempty"`
 }

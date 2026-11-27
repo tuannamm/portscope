@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"github.com/tuannamm/portscope/internal/kill"
 	"github.com/tuannamm/portscope/internal/model"
-	"github.com/tuannamm/portscope/internal/process"
 	"github.com/tuannamm/portscope/internal/scan"
 	"os"
 	"strconv"
@@ -22,7 +21,49 @@ func val[T any](v model.Value[T]) string {
 	if v.Reason != "" {
 		return "unknown (" + v.Reason + ")"
 	}
-	return fmt.Sprint(v.Value)
+	text := fmt.Sprint(v.Value)
+	if v.Note != "" {
+		text += " (" + v.Note + ")"
+	}
+	return text
+}
+
+// orderedFlags lets the standard flag parser accept options on either side of a target.
+func orderedFlags(args []string, values map[string]bool) []string {
+	var flags, positional []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			positional = append(positional, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(a, "-") {
+			flags = append(flags, a)
+			name := strings.TrimLeft(a, "-")
+			if !strings.Contains(name, "=") && values[name] && i+1 < len(args) {
+				i++
+				flags = append(flags, args[i])
+			}
+		} else {
+			positional = append(positional, a)
+		}
+	}
+	return append(flags, positional...)
+}
+func cell(v model.Value[string]) string {
+	if v.Reason != "" || v.Value == "" {
+		return "—"
+	}
+	return val(v)
+}
+func project(h model.Holder) string {
+	if h.Cwd.Reason != "" || h.Cwd.Value == "" || (h.Cwd.Value == "/" && h.Branch.Reason != "") {
+		return "—"
+	}
+	if h.Branch.Reason != "" {
+		return h.Cwd.Value
+	}
+	return h.Cwd.Value + " · " + h.Branch.Value
 }
 func confirm(prompt string) bool {
 	fmt.Fprint(os.Stderr, prompt+" [y/N] ")
@@ -53,11 +94,14 @@ func run(args []string) error {
 	mine := fs.Bool("mine", false, "current user only")
 	search := fs.String("search", "", "search")
 	asJSON := fs.Bool("json", false, "JSON output")
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(orderedFlags(args, map[string]bool{"search": true})); err != nil {
 		return err
 	}
-	if fs.NArg() != 0 {
+	if fs.NArg() > 1 || (fs.NArg() == 1 && cmd != "ls") {
 		return fmt.Errorf("unexpected arguments")
+	}
+	if fs.NArg() == 1 {
+		cmd = fs.Arg(0)
 	}
 	port := 0
 	if cmd != "ls" {
@@ -120,25 +164,19 @@ func run(args []string) error {
 	fmt.Fprintln(w, "PORT\tPROTO\tADDR\tPID\tPROCESS\tAPP\tPROJECT (CWD · BRANCH)\tUSER")
 	for _, s := range r.Sockets {
 		for _, h := range s.Holders {
-			n := val(h.Name)
+			n := cell(h.Name)
 			if h.ReportedOnly {
 				n += "*"
 			}
-			fmt.Fprintf(w, "%d\t%s%s\t%s\t%d\t%s\t%s\t%s · %s\t%s\n", s.Port, s.Proto, s.Family, s.Address, h.PID, n, val(h.App), val(h.Cwd), val(h.Branch), val(h.User))
+			fmt.Fprintf(w, "%d\t%s%s\t%s\t%d\t%s\t%s\t%s\t%s\n", s.Port, s.Proto, s.Family, s.Address, h.PID, n, cell(h.App), project(h), cell(h.User))
 		}
 	}
 	w.Flush()
 	fmt.Fprintln(os.Stderr, "* Reported owner; holder list may be incomplete. Results are snapshots.")
 	return nil
 }
-func runKill(args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("kill requires a port or PID")
-	}
-	target, e := strconv.Atoi(args[0])
-	if e != nil || target < 1 {
-		return fmt.Errorf("invalid target")
-	}
+func runKill(args []string) error { return runKillWith(args, scan.Scan, kill.System{}, confirm) }
+func runKillWith(args []string, scanner func(context.Context) (model.Result, error), sys kill.Signaller, ask func(string) bool) error {
 	fs := flag.NewFlagSet("kill", flag.ContinueOnError)
 	yes := fs.Bool("yes", false, "skip initial confirmation")
 	pid := fs.Int("pid", 0, "select holder PID")
@@ -146,13 +184,23 @@ func runKill(args []string) error {
 	force := fs.Bool("force", false, "allow SIGKILL escalation")
 	allow := fs.Bool("allow-system", false, "allow system executables")
 	timeout := fs.Duration("timeout", 3*time.Second, "SIGTERM wait")
-	if e = fs.Parse(args[1:]); e != nil {
+	if e := fs.Parse(orderedFlags(args, map[string]bool{"pid": true, "timeout": true})); e != nil {
 		return e
 	}
-	if fs.NArg() > 0 || *timeout < 0 || (*pid != 0 && *all) {
+	if fs.NArg() > 1 || *timeout < 0 || (*pid != 0 && *all) || *pid < 0 {
 		return fmt.Errorf("invalid kill options")
 	}
-	r, e := scan.Scan(context.Background())
+	target := 0
+	if fs.NArg() == 1 {
+		var err error
+		target, err = strconv.Atoi(fs.Arg(0))
+		if err != nil || target < 1 || target > 65535 {
+			return fmt.Errorf("invalid port")
+		}
+	} else if *pid == 0 {
+		return fmt.Errorf("kill requires a port or explicit --pid")
+	}
+	r, e := scanner(context.Background())
 	if e != nil {
 		return e
 	}
@@ -172,34 +220,34 @@ func runKill(args []string) error {
 			}
 		}
 	}
-	if len(holders) == 0 {
-		if *pid != 0 || *all {
-			return fmt.Errorf("port %d not found", target)
-		}
-		h := process.Lookup(target)
-		holders[target] = h
-		fmt.Fprintf(os.Stderr, "PID %d %s user %s start %s\n", target, val(h.Name), val(h.User), val(h.Start))
+	if target == 0 {
+		h := sys.Lookup(*pid)
+		holders[*pid] = h
+		fmt.Fprintf(os.Stderr, "PID %d %s user %s start %s\n", h.PID, val(h.Name), val(h.User), val(h.Start))
 		fmt.Fprintf(os.Stderr, "  executable: %s; argv: %s\n", val(h.Executable), val(h.Argv))
-	}
-	if len(holders) > 1 && *pid == 0 && !*all {
-		return fmt.Errorf("multiple holders; select --pid or --all-holders")
-	}
-	if *pid != 0 {
-		h, ok := holders[*pid]
-		if !ok {
-			return fmt.Errorf("PID %d is not a reported holder", *pid)
+	} else {
+		if len(holders) == 0 {
+			return fmt.Errorf("port %d is not in use", target)
 		}
-		holders = map[int]model.Holder{*pid: h}
+		if len(holders) > 1 && *pid == 0 && !*all {
+			return fmt.Errorf("multiple holders; select --pid or --all-holders")
+		}
+		if *pid != 0 {
+			h, ok := holders[*pid]
+			if !ok {
+				return fmt.Errorf("PID %d is not a reported holder of port %d", *pid, target)
+			}
+			holders = map[int]model.Holder{*pid: h}
+		}
 	}
 	for _, h := range holders {
 		if h.Name.Value == "com.docker.backend" || strings.Contains(h.Executable.Value, "com.docker.backend") {
 			fmt.Fprintln(os.Stderr, "WARNING: killing Docker backend stops Docker as a whole, not just one container.")
 		}
 	}
-	if !*yes && !confirm("Send SIGTERM to selected process(es)?") {
+	if !*yes && !ask("Send SIGTERM to selected process(es)?") {
 		return fmt.Errorf("cancelled")
 	}
-	sys := kill.System{}
 	var failures []string
 	for _, h := range holders {
 		if e := kill.Send(sys, h, syscall.SIGTERM, *allow); e != nil {
@@ -208,7 +256,7 @@ func runKill(args []string) error {
 		}
 		fmt.Fprintf(os.Stderr, "PID %d: SIGTERM sent\n", h.PID)
 		if e := kill.Wait(context.Background(), sys, h, *timeout); e != nil {
-			if !*force && !confirm(fmt.Sprintf("PID %d still running; send SIGKILL?", h.PID)) {
+			if !*force && !ask(fmt.Sprintf("PID %d still running; send SIGKILL?", h.PID)) {
 				failures = append(failures, fmt.Sprintf("PID %d still running", h.PID))
 				continue
 			}

@@ -43,3 +43,24 @@ func TestBranch(t *testing.T) {
 		t.Fatal("expected no repo")
 	}
 }
+
+func TestRelativeWorktreeAndSymbolicHEAD(t *testing.T) {
+	d := t.TempDir()
+	g := filepath.Join(d, "metadata")
+	w := filepath.Join(d, "worktree")
+	if e := os.MkdirAll(g, 0700); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.MkdirAll(w, 0700); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(filepath.Join(w, ".git"), []byte("gitdir: ../metadata\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(filepath.Join(g, "HEAD"), []byte("ref: refs/remotes/origin/main\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if b, e := Branch(w); e != nil || b != "refs/remotes/origin/main" {
+		t.Fatal(b, e)
+	}
+}

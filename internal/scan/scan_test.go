@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -34,5 +35,48 @@ func TestMerge(t *testing.T) {
 		if x.Family == "6" && !x.Holders[0].ReportedOnly {
 			t.Fatal(x)
 		}
+	}
+}
+
+func TestRealNetstatFixtures(t *testing.T) {
+	for _, proto := range []string{"tcp", "udp"} {
+		b, e := os.ReadFile("testdata/netstat-" + proto + ".txt")
+		if e != nil {
+			t.Fatal(e)
+		}
+		rows, e := parseNetstat(string(b))
+		if e != nil || len(rows) == 0 {
+			t.Fatalf("%s: %d rows %v", proto, len(rows), e)
+		}
+		if proto == "udp" {
+			found := false
+			for _, r := range rows {
+				if r.PID == 80330 {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatal("lost name with spaces")
+			}
+		}
+		bad := proto + "4 0 0 malformed *.* "
+		if proto == "tcp" {
+			bad += "LISTEN "
+		}
+		bad += "broken owner"
+		got, e := parseNetstat(string(b) + "\n" + bad + "\n")
+		if len(got) != len(rows) || e == nil || !strings.Contains(e.Error(), "1 malformed") {
+			t.Fatalf("lost good rows: %d %d %v", len(got), len(rows), e)
+		}
+	}
+}
+func TestHeaderOwnerColumn(t *testing.T) {
+	header := "Proto Recv-Q Send-Q Local Foreign State             process:pid    state\n"
+	end := strings.Index(header, "process:pid") + len("process:pid")
+	line := "tcp4 0 0 *.80 *.* LISTEN"
+	line += strings.Repeat(" ", end-len(line)-len("name has spaces:123")) + "name has spaces:123" + "    future-format"
+	r, e := parseNetstat(header + line)
+	if e != nil || len(r) != 1 || r[0].PID != 123 {
+		t.Fatal(r, e)
 	}
 }

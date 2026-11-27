@@ -35,7 +35,8 @@ func Lookup(pid int) model.Holder {
 	} else {
 		name := unix.ByteSliceToString(k.Proc.P_comm[:])
 		if len(name) >= len(k.Proc.P_comm)-1 {
-			h.Name = model.Unknown[string]("process name may be truncated; executable unavailable")
+			h.Name = model.Known(name)
+			h.Name.Note = "truncated"
 		} else {
 			h.Name = model.Known(name)
 		}
@@ -48,6 +49,16 @@ func Lookup(pid int) model.Holder {
 			h.User = model.Unknown[string](e.Error())
 		} else {
 			h.User = model.Known(u.Username)
+		}
+	}
+	pathbuf := make([]byte, C.PROC_PIDPATHINFO_MAXSIZE)
+	n, pathErr := C.proc_pidpath(C.int(pid), unsafe.Pointer(&pathbuf[0]), C.uint32_t(len(pathbuf)))
+	if n <= 0 {
+		h.Executable = model.Unknown[string](fmt.Sprintf("executable unavailable: %v", pathErr))
+	} else {
+		h.Executable = model.Known(C.GoString((*C.char)(unsafe.Pointer(&pathbuf[0]))))
+		if h.Name.Reason != "" || h.Name.Note != "" {
+			h.Name = model.Known(filepath.Base(h.Executable.Value))
 		}
 	}
 	buf := make([]byte, 4096)
@@ -66,16 +77,11 @@ func Lookup(pid int) model.Holder {
 	}
 	b, e := unix.SysctlRaw("kern.procargs2", pid)
 	if e == nil {
-		var exe string
 		var args []string
-		exe, args, e = ParseArgs(b)
+		_, args, e = ParseArgs(b)
 		if e == nil {
-			h.Executable = model.Known(exe)
-			if exe != "" {
-				h.Name = model.Known(filepath.Base(exe))
-			}
 			h.Argv = model.Known(args)
-			if a := detect.App(exe, args); a != "" {
+			if a := detect.App(h.Executable.Value, args); a != "" {
 				h.App = model.Known(a)
 			} else {
 				h.App = model.Unknown[string]("no recognized app")
@@ -84,9 +90,11 @@ func Lookup(pid int) model.Holder {
 	}
 	if e != nil {
 		r := "argv unavailable: " + e.Error()
-		h.Executable = model.Unknown[string](r)
 		h.Argv = model.Unknown[[]string](r)
 		h.App = model.Unknown[string](r)
+		if a := detect.App(h.Executable.Value, nil); a != "" {
+			h.App = model.Known(a)
+		}
 	}
 	return h
 }
