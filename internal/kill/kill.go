@@ -25,6 +25,21 @@ func (System) Exited(pid int) bool {
 	k, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	return err == nil && k != nil && k.Proc.P_stat == 5
 }
+
+// Exists distinguishes an absent PID from a metadata permission failure.
+func (System) Exists(pid int) (bool, error) {
+	// Darwin's empty kern.proc.pid response is reported as EIO by SysctlKinfoProc.
+	// Signal 0 sends no signal and distinguishes absence from restricted metadata.
+	err := syscall.Kill(pid, 0)
+	if errors.Is(err, syscall.ESRCH) {
+		return false, nil
+	}
+	if err == nil || errors.Is(err, syscall.EPERM) {
+		return true, nil
+	}
+	return false, err
+}
+
 func protected(path string) bool {
 	p := filepath.Clean(path)
 	for _, root := range []string{"/System", "/usr/libexec", "/usr/sbin", "/sbin"} {
@@ -39,6 +54,11 @@ func Check(s Signaller, original model.Holder, allowSystem bool) error {
 		return errors.New("refusing PID 1 or lower")
 	}
 	if original.Start.Reason != "" || original.Start.Value.IsZero() {
+		if x, ok := s.(interface{ Exists(int) (bool, error) }); ok {
+			if exists, err := x.Exists(original.PID); err == nil && !exists {
+				return fmt.Errorf("PID %d not found", original.PID)
+			}
+		}
 		return errors.New("original start time unavailable")
 	}
 	now := s.Lookup(original.PID)

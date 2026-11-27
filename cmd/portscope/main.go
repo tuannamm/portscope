@@ -10,6 +10,7 @@ import (
 	"github.com/tuannamm/portscope/internal/model"
 	"github.com/tuannamm/portscope/internal/scan"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -60,10 +61,21 @@ func project(h model.Holder) string {
 	if h.Cwd.Reason != "" || h.Cwd.Value == "" || (h.Cwd.Value == "/" && h.Branch.Reason != "") {
 		return "—"
 	}
-	if h.Branch.Reason != "" {
-		return h.Cwd.Value
+	cwd := h.Cwd.Value
+	if home, err := os.UserHomeDir(); err == nil {
+		home = filepath.Clean(home)
+		if home != "/" {
+			if cwd == home {
+				cwd = "~"
+			} else if strings.HasPrefix(cwd, home+string(filepath.Separator)) {
+				cwd = "~" + strings.TrimPrefix(cwd, home)
+			}
+		}
 	}
-	return h.Cwd.Value + " · " + h.Branch.Value
+	if h.Branch.Reason != "" {
+		return cwd
+	}
+	return cwd + " · " + h.Branch.Value
 }
 func confirm(prompt string) bool {
 	fmt.Fprint(os.Stderr, prompt+" [y/N] ")
@@ -240,6 +252,18 @@ func runKillWith(args []string, scanner func(context.Context) (model.Result, err
 			holders = map[int]model.Holder{*pid: h}
 		}
 	}
+	var failures []string
+	for pid, h := range holders {
+		if err := kill.Check(sys, h, *allow); err != nil {
+			msg := fmt.Sprintf("PID %d refused: %v", pid, err)
+			fmt.Fprintln(os.Stderr, msg)
+			failures = append(failures, msg)
+			delete(holders, pid)
+		}
+	}
+	if len(holders) == 0 {
+		return fmt.Errorf("%s", strings.Join(failures, "; "))
+	}
 	for _, h := range holders {
 		if h.Name.Value == "com.docker.backend" || strings.Contains(h.Executable.Value, "com.docker.backend") {
 			fmt.Fprintln(os.Stderr, "WARNING: killing Docker backend stops Docker as a whole, not just one container.")
@@ -248,7 +272,6 @@ func runKillWith(args []string, scanner func(context.Context) (model.Result, err
 	if !*yes && !ask("Send SIGTERM to selected process(es)?") {
 		return fmt.Errorf("cancelled")
 	}
-	var failures []string
 	for _, h := range holders {
 		if e := kill.Send(sys, h, syscall.SIGTERM, *allow); e != nil {
 			failures = append(failures, fmt.Sprintf("PID %d SIGTERM: %v", h.PID, e))

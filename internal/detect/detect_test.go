@@ -45,3 +45,38 @@ func TestKnownPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestFrameworkAndArgvInterpreters(t *testing.T) {
+	framework := "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python"
+	for _, exe := range []string{framework, "/opt/homebrew/bin/python3.12", "/unknown/interpreter"} {
+		for _, argv0 := range []string{"python", "python3", "python3.12", "Python"} {
+			for _, tc := range []struct {
+				args []string
+				want string
+			}{
+				{[]string{"-m", "http.server"}, "http.server"}, {[]string{"manage.py", "runserver"}, "django"}, {[]string{"-m", "flask"}, "flask"}, {[]string{"-m", "uvicorn"}, "uvicorn"}, {[]string{"-m", "gunicorn"}, "gunicorn"},
+			} {
+				args := append([]string{argv0}, tc.args...)
+				if got := App(exe, args); got != tc.want {
+					t.Errorf("%s %v = %q, want %s", exe, args, got, tc.want)
+				}
+			}
+		}
+	}
+	for _, tc := range []struct {
+		exe  string
+		args []string
+		want string
+	}{
+		{framework, []string{"renamed", "-m", "http.server"}, "http.server"},
+		{"/custom/runtime", []string{"/bin/Node", "node_modules/vite/bin/vite.js"}, "vite"},
+		{"/bin/Node", []string{"renamed", "vite"}, "vite"},
+		{"/custom/runtime", []string{"/bin/Ruby", "rails"}, "rails"},
+		{"/bin/Ruby", []string{"renamed", "puma"}, "puma"},
+		{"/opt/homebrew/bin/node", []string{"next-server (v15.3.0)"}, "next"},
+	} {
+		if got := App(tc.exe, tc.args); got != tc.want {
+			t.Errorf("%v: %q", tc, got)
+		}
+	}
+}

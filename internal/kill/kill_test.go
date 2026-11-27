@@ -31,3 +31,14 @@ func TestIdentity(t *testing.T) {
 		t.Fatal("system process allowed")
 	}
 }
+
+type missing struct{ fake }
+
+func (*missing) Exists(int) (bool, error) { return false, nil }
+func TestMissingPIDMessage(t *testing.T) {
+	f := &missing{}
+	h := model.Holder{PID: 99998, Start: model.Unknown[time.Time]("unavailable")}
+	if e := Check(f, h, false); e == nil || e.Error() != "PID 99998 not found" || f.sent {
+		t.Fatal(e)
+	}
+}

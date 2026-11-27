@@ -1,11 +1,14 @@
 package scan
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"testing"
 	"time"
@@ -88,4 +91,64 @@ func TestRealListeners(t *testing.T) {
 			t.Errorf("%s %s port %s family %s: holders %v warnings %v", v.network, v.address, strconv.Itoa(v.port), v.family, found, r.Warnings)
 		}
 	}
+}
+
+func TestPythonHTTPServer(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 absent")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, python, "-u", "-m", "http.server", "0", "--bind", "127.0.0.1")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cmd.Process.Kill(); cmd.Wait() }()
+	ready := make(chan string, 1)
+	go func() {
+		s := bufio.NewScanner(stdout)
+		if s.Scan() {
+			ready <- s.Text()
+		} else {
+			ready <- ""
+		}
+	}()
+	var line string
+	select {
+	case line = <-ready:
+	case <-ctx.Done():
+		t.Fatal("Python server readiness timed out")
+	}
+	match := regexp.MustCompile(`port ([0-9]+)`).FindStringSubmatch(line)
+	if len(match) != 2 {
+		t.Fatalf("Python readiness: %q", line)
+	}
+	port, err := strconv.Atoi(match[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := Scan(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range result.Sockets {
+		if s.Port == port && s.Address == "127.0.0.1" {
+			for _, h := range s.Holders {
+				if h.PID == cmd.Process.Pid {
+					if h.App.Reason != "" || h.App.Value != "http.server" {
+						t.Fatalf("Python app = %+v, executable %+v argv %+v", h.App, h.Executable, h.Argv)
+					}
+					return
+				}
+			}
+		}
+	}
+	t.Fatalf("Python listener missing on port %d: %v", port, result.Warnings)
 }

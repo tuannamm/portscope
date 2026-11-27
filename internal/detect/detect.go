@@ -7,6 +7,7 @@ import (
 )
 
 var python = regexp.MustCompile(`^python([23](\.[0-9]+)?)?$`)
+var nextTitle = regexp.MustCompile(`^next-server \(v[0-9]+\.[0-9]+\.[0-9]+[^)]*\)$`)
 var ruby = regexp.MustCompile(`^ruby([0-9]+(\.[0-9]+)*)?$`)
 
 // toolToken accepts an exact command basename or a file within its known package.
@@ -26,6 +27,21 @@ func toolToken(token, tool string) bool {
 }
 func App(exe string, args []string) string {
 	name := filepath.Base(exe)
+	interpreterNames := []string{strings.ToLower(name)}
+	if len(args) > 0 {
+		interpreterNames = append(interpreterNames, strings.ToLower(filepath.Base(args[0])))
+		if nextTitle.MatchString(args[0]) {
+			return "next"
+		}
+	}
+	isInterpreter := func(match func(string) bool) bool {
+		for _, n := range interpreterNames {
+			if match(n) {
+				return true
+			}
+		}
+		return false
+	}
 	if name == "com.docker.backend" {
 		return "Docker port forward"
 	}
@@ -39,7 +55,7 @@ func App(exe string, args []string) string {
 			return t
 		}
 	}
-	if name == "node" || name == "nodejs" {
+	if isInterpreter(func(n string) bool { return n == "node" || n == "nodejs" }) {
 		for _, a := range args {
 			for _, t := range []string{"vite", "next", "nuxt", "webpack-dev-server", "react-scripts", "nest"} {
 				if toolToken(a, t) {
@@ -48,7 +64,7 @@ func App(exe string, args []string) string {
 			}
 		}
 	}
-	py := python.MatchString(name)
+	py := isInterpreter(python.MatchString)
 	for _, t := range []string{"uvicorn", "gunicorn", "flask"} {
 		if name == t {
 			return t
@@ -75,7 +91,7 @@ func App(exe string, args []string) string {
 		if name == t {
 			return t
 		}
-		if ruby.MatchString(name) {
+		if isInterpreter(ruby.MatchString) {
 			for _, a := range args {
 				if filepath.Base(a) == t {
 					return t

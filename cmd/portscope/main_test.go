@@ -79,3 +79,30 @@ func TestTableCells(t *testing.T) {
 		t.Fatal("verbose table")
 	}
 }
+
+func TestPreflightRefusesWithoutPrompt(t *testing.T) {
+	h := model.Holder{PID: 123, Start: model.Known(time.Unix(100, 0)), Executable: model.Known("/usr/sbin/test")}
+	f := &fakeSignaller{h: h}
+	prompted := false
+	err := runKillWith([]string{"--pid", "123"}, func(context.Context) (model.Result, error) { return model.Result{}, nil }, f, func(string) bool { prompted = true; return true })
+	if err == nil || !strings.Contains(err.Error(), "protected system") || prompted || f.signals != 0 {
+		t.Fatalf("err %v prompted %v signals %d", err, prompted, f.signals)
+	}
+}
+func TestIdentityRecheckedAfterPrompt(t *testing.T) {
+	h := model.Holder{PID: 123, Start: model.Known(time.Unix(100, 0)), Executable: model.Known("/tmp/child")}
+	f := &fakeSignaller{h: h}
+	err := runKillWith([]string{"--pid", "123"}, func(context.Context) (model.Result, error) { return model.Result{}, nil }, f, func(string) bool { f.h.Start = model.Known(time.Unix(101, 0)); return true })
+	if err == nil || !strings.Contains(err.Error(), "identity changed") || f.signals != 0 {
+		t.Fatalf("%v signals %d", err, f.signals)
+	}
+}
+func TestProjectHome(t *testing.T) {
+	t.Setenv("HOME", "/Users/test")
+	for _, tc := range []struct{ cwd, want string }{{"/Users/test", "~"}, {"/Users/test/project", "~/project"}, {"/Users/test-other/project", "/Users/test-other/project"}} {
+		h := model.Holder{Cwd: model.Known(tc.cwd), Branch: model.Unknown[string]("no repo")}
+		if got := project(h); got != tc.want {
+			t.Fatal(got, tc.want)
+		}
+	}
+}
