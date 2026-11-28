@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tuannamm/portscope/internal/docker"
 	"github.com/tuannamm/portscope/internal/freeport"
 	"github.com/tuannamm/portscope/internal/kill"
 	"github.com/tuannamm/portscope/internal/model"
@@ -43,6 +44,7 @@ type Config struct {
 	Static  fs.FS                                       // defaults to the embedded static directory
 	Scan    func(context.Context) (model.Result, error) // defaults to scan.Scan
 	Sys     kill.Signaller                              // defaults to kill.System{}
+	Docker  func(context.Context) docker.Status         // per-request /api/v1/meta probe; defaults to docker.Probe
 	Bind    freeport.Binder                             // bind test for /api/v1/free; defaults to freeport.CanBind
 	Logf    func(string, ...any)                        // optional diagnostics sink
 	Now     func() time.Time                            // defaults to time.Now
@@ -61,12 +63,13 @@ type Server struct {
 }
 
 type metaResponse struct {
-	Version      string `json:"version"`
-	ServerPID    int    `json:"server_pid"`
-	UID          int    `json:"uid"`
-	User         string `json:"user"`
-	Home         string `json:"home"`
-	RefreshMinMS int    `json:"refresh_min_ms"`
+	Version      string        `json:"version"`
+	ServerPID    int           `json:"server_pid"`
+	UID          int           `json:"uid"`
+	User         string        `json:"user"`
+	Home         string        `json:"home"`
+	RefreshMinMS int           `json:"refresh_min_ms"`
+	Docker       docker.Status `json:"docker"`
 }
 
 // New builds a Server. It panics on an empty token, which would disable auth.
@@ -79,6 +82,9 @@ func New(cfg Config) *Server {
 	}
 	if cfg.Sys == nil {
 		cfg.Sys = kill.System{}
+	}
+	if cfg.Docker == nil {
+		cfg.Docker = docker.Probe
 	}
 	if cfg.Bind == nil {
 		cfg.Bind = freeport.CanBind
@@ -250,7 +256,10 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 			methodNotAllowed(w, "GET")
 			return
 		}
-		writeJSON(w, http.StatusOK, s.meta)
+		// Docker can start or stop while the UI is open, so probe on every request.
+		m := s.meta
+		m.Docker = s.cfg.Docker(r.Context())
+		writeJSON(w, http.StatusOK, m)
 	case p == "/api/v1/sockets":
 		if r.Method != http.MethodGet {
 			methodNotAllowed(w, "GET")

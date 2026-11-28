@@ -12,6 +12,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/tuannamm/portscope/internal/docker"
 	"github.com/tuannamm/portscope/internal/model"
 )
 
@@ -119,6 +120,9 @@ func newEnv(t *testing.T, sys *fakeSys, res model.Result) *env {
 	e := &env{sys: sys, res: res}
 	e.srv = New(Config{
 		Token: testToken, Version: "test", Port: testPort, Sys: sys,
+		Docker: func(context.Context) docker.Status {
+			return docker.Status{Available: true, Socket: "/tmp/fake-docker.sock"}
+		},
 		Static: fstest.MapFS{"index.html": {Data: []byte("<!doctype html><title>x</title>")}, "app.js": {Data: []byte("export {}")}},
 		Scan: func(context.Context) (model.Result, error) {
 			e.mu.Lock()

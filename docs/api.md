@@ -32,15 +32,17 @@ If `reason` is present the value is **unknown** and `value` must be ignored. `no
 ## `GET /api/v1/meta`
 
 ```json
-{ "version": "0.2.0-dev", "server_pid": 4242, "uid": 502, "user": "alice",
+{ "version": "0.3.0", "server_pid": 4242, "uid": 502, "user": "alice",
   "home": "/Users/alice", "refresh_min_ms": 1000,
   "docker": {"available": true, "socket": "/Users/alice/.docker/run/docker.sock"} }
 ```
 
-When Docker is unavailable, `docker` has `{"available": false, "error": "…"}` instead.
+When Docker is unavailable, `docker` has `{"available": false, "error": "…"}` instead (no `socket`).
 
-`version` defaults to `0.2.0-dev`; release builds set it with
-`-ldflags "-X main.version=0.2.0"`.
+`docker` is probed on **every** `/api/v1/meta` request, with the request context and Docker's own one-second deadline, because Docker can start or stop while the UI is open. It is not cached and is only probed for authorized requests.
+
+`version` defaults to `0.3.0`; release builds set it with
+`-ldflags "-X main.version=0.3.0"`.
 
 ## `GET /api/v1/sockets`
 
@@ -105,6 +107,37 @@ Concurrent scans are merged into one, and a result is reused for at most 1 secon
 
 Same shape as `/sockets`, filtered to the port. `404 not_in_use` when nothing holds it; `400 invalid_request` unless the port is a decimal integer from 1 to 65535.
 
+## `GET /api/v1/free`
+
+`GET /api/v1/free?start=3000&count=1&proto=tcp` finds free ports at or above `start`.
+
+| parameter | values | default |
+|---|---|---|
+| `start` | integer 1 to 65535 | 3000 |
+| `count` | integer 1 to 20 | 1 |
+| `proto` | `tcp` or `udp` (lowercase) | `tcp` |
+
+A port is free only when the current scan shows no socket of that protocol on it at **any** address **and** real binds succeed on `127.0.0.1`, `0.0.0.0`, `[::1]` and the dual-stack wildcard (each bind is closed immediately). Go sets `SO_REUSEADDR`, so a single bind can wrongly succeed while another process holds the port on a different address; the scan covers that, and the binds cover sockets the scan cannot see. At most 2000 consecutive ports are examined, and the search never passes 65535. Ports below 1024 are only considered when `start` is below 1024.
+
+Response `200`:
+
+```json
+{ "proto": "tcp", "start": 3000, "ports": [3003], "checked": 4,
+  "note": "Ports were free at check time; another process may take them at any moment." }
+```
+
+`ports` is ascending and always an array. `checked` is how many ports were examined.
+
+When fewer than `count` free ports exist within the limit, the response is `404` with code `none_free`, and the ports that were found are still returned beside the error:
+
+```json
+{ "error": {"code": "none_free", "message": "not enough free ports found within the search limit"},
+  "proto": "tcp", "start": 65534, "ports": [65535], "checked": 2,
+  "note": "Ports were free at check time; another process may take them at any moment." }
+```
+
+Unknown, repeated, signed or non-numeric parameters, and out-of-range values, return `400 invalid_request`. The request has no side effect beyond binding and immediately closing candidate ports, and it goes through every check in the security model. Only `GET` is accepted.
+
 ## `POST /api/v1/kill`
 
 ```json
@@ -138,6 +171,7 @@ Body: `{"error": {"code": "<code>", "message": "<human text>"}}`
 | 403 | `permission_denied` | EPERM: process owned by another user |
 | 404 | `not_found` | PID does not exist, or unknown endpoint |
 | 404 | `not_in_use` | `/ports/{port}` has no socket |
+| 404 | `none_free` | `/free` could not find `count` free ports (found ports are in the body) |
 | 405 | `method_not_allowed` | |
 | 409 | `identity_mismatch` | `start` differs (PID reused), or the process identity cannot be read |
 | 409 | `not_holder` | PID no longer holds `port` (including when nothing holds it) |

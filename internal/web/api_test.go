@@ -12,6 +12,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/tuannamm/portscope/internal/docker"
 	"github.com/tuannamm/portscope/internal/model"
 )
 
@@ -24,7 +25,7 @@ func TestMeta(t *testing.T) {
 		t.Fatal(err)
 	}
 	if m["version"] != "test" || int(m["server_pid"].(float64)) != os.Getpid() || int(m["uid"].(float64)) != os.Getuid() ||
-		m["user"] == "" || m["home"] == "" || m["refresh_min_ms"].(float64) != 1000 || len(m) != 6 {
+		m["user"] == "" || m["home"] == "" || m["refresh_min_ms"].(float64) != 1000 || len(m) != 7 {
 		t.Fatalf("%v", m)
 	}
 	if w.Header().Get("Content-Type") != "application/json" {
@@ -175,5 +176,47 @@ func TestKillInvalidatesCache(t *testing.T) {
 	postKill(t, e, killBody(500, ``))
 	if w := e.do(t, req{path: "/api/v1/sockets"}); strings.Contains(w.Body.String(), `"pid":500`) {
 		t.Fatal("stale scan served after kill")
+	}
+}
+
+func TestMetaDockerIsProbedPerRequest(t *testing.T) {
+	e := newEnv(t, newFakeSys(), result())
+	var calls int
+	status := docker.Status{Available: true, Socket: "/Users/alice/.docker/run/docker.sock"}
+	var gotCtx context.Context
+	e.srv.cfg.Docker = func(ctx context.Context) docker.Status { calls++; gotCtx = ctx; return status }
+	meta := func() map[string]any {
+		w := e.do(t, req{path: "/api/v1/meta"})
+		expect(t, w, 200, "")
+		var m struct{ Docker map[string]any }
+		if err := json.Unmarshal(w.Body.Bytes(), &m); err != nil {
+			t.Fatal(err)
+		}
+		return m.Docker
+	}
+	d := meta()
+	if d["available"] != true || d["socket"] != status.Socket || d["error"] != nil || len(d) != 2 {
+		t.Fatalf("available: %v", d)
+	}
+	// Docker stops while the UI is open: the next request must notice.
+	status = docker.Status{Error: "Docker is not reachable"}
+	d = meta()
+	if d["available"] != false || d["error"] != "Docker is not reachable" || d["socket"] != nil {
+		t.Fatalf("unavailable: %v", d)
+	}
+	// And starts again.
+	status = docker.Status{Available: true, Socket: "/x.sock"}
+	if d = meta(); d["available"] != true || calls != 3 {
+		t.Fatalf("%v calls=%d", d, calls)
+	}
+	if gotCtx == nil {
+		t.Fatal("probe not given the request context")
+	}
+	// The probe only runs for authorized requests.
+	before := calls
+	e.do(t, req{path: "/api/v1/meta", headers: map[string]string{"-Authorization": ""}})
+	e.do(t, req{path: "/api/v1/meta", headers: map[string]string{"Host": "evil.com"}})
+	if calls != before {
+		t.Fatal("docker probed for a refused request")
 	}
 }
