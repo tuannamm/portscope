@@ -11,6 +11,23 @@ type Value[T any] struct {
 func Known[T any](v T) Value[T]             { return Value[T]{Value: v} }
 func Unknown[T any](reason string) Value[T] { return Value[T]{Reason: reason} }
 
+type Hint struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Action  string `json:"action"`
+	URL     string `json:"url,omitempty"`
+}
+
+type Container struct {
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	Image          string `json:"image"`
+	ComposeProject string `json:"compose_project"`
+	ComposeService string `json:"compose_service"`
+	ContainerPort  int    `json:"container_port"`
+	Exact          bool   `json:"exact"`
+}
+
 type Holder struct {
 	PID          int              `json:"pid"`
 	Name         Value[string]    `json:"name"`
@@ -23,14 +40,16 @@ type Holder struct {
 	Cwd          Value[string]    `json:"cwd"`
 	App          Value[string]    `json:"app"`
 	Branch       Value[string]    `json:"branch"`
+	Hints        []Hint           `json:"hints,omitempty"`
 	ReportedOnly bool             `json:"reported_only,omitempty"`
 }
 type Socket struct {
-	Proto   string   `json:"proto"`
-	Family  string   `json:"family"`
-	Address string   `json:"address"`
-	Port    int      `json:"port"`
-	Holders []Holder `json:"holders"`
+	Proto      string      `json:"proto"`
+	Family     string      `json:"family"`
+	Address    string      `json:"address"`
+	Port       int         `json:"port"`
+	Holders    []Holder    `json:"holders"`
+	Containers []Container `json:"containers,omitempty"`
 }
 type Result struct {
 	Sockets  []Socket `json:"sockets"`

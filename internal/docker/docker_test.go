@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -114,5 +115,35 @@ func TestDeduplicate(t *testing.T) {
 	got := Deduplicate([]MatchResult{a, b, anonymous, anonymous})
 	if !reflect.DeepEqual(got, []MatchResult{b, anonymous, anonymous}) {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestProbe(t *testing.T) {
+	path := unixServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`[]`)) }))
+	t.Setenv("DOCKER_HOST", "unix://"+path)
+	status := Probe(context.Background())
+	if !status.Available || status.Socket != path || status.Error != "" {
+		t.Fatalf("available: %+v", status)
+	}
+	t.Setenv("DOCKER_HOST", "unix:///nonexistent/portscope.sock")
+	status = Probe(context.Background())
+	if status.Available || status.Socket != "" || status.Error == "" {
+		t.Fatalf("unavailable: %+v", status)
+	}
+	t.Setenv("DOCKER_HOST", "tcp://localhost:2375")
+	status = Probe(context.Background())
+	if status.Available || !strings.Contains(status.Error, "unsupported") {
+		t.Fatalf("unsupported: %+v", status)
+	}
+}
+func TestProbeTimeout(t *testing.T) {
+	path := unixServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	t.Setenv("DOCKER_HOST", "unix://"+path)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	status := Probe(ctx)
+	if status.Available || status.Error == "" || time.Since(start) > time.Second {
+		t.Fatalf("status %+v elapsed %v", status, time.Since(start))
 	}
 }

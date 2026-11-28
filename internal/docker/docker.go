@@ -38,6 +38,22 @@ type Mapping struct {
 // Source identifies the Engine socket selected for discovery.
 type Source struct{ Socket string }
 
+// Status reports whether an Engine is reachable and the selected socket.
+type Status struct {
+	Available bool   `json:"available"`
+	Socket    string `json:"socket,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+// Probe uses the same discovery and shared one-second deadline as Discover.
+func Probe(ctx context.Context) Status {
+	_, source, err := Discover(ctx)
+	if err != nil {
+		return Status{Error: err.Error()}
+	}
+	return Status{Available: true, Socket: source.Socket}
+}
+
 type engineContainer struct {
 	ID     string            `json:"Id"`
 	Names  []string          `json:"Names"`

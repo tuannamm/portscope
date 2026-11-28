@@ -33,8 +33,11 @@ If `reason` is present the value is **unknown** and `value` must be ignored. `no
 
 ```json
 { "version": "0.2.0-dev", "server_pid": 4242, "uid": 502, "user": "alice",
-  "home": "/Users/alice", "refresh_min_ms": 1000 }
+  "home": "/Users/alice", "refresh_min_ms": 1000,
+  "docker": {"available": true, "socket": "/Users/alice/.docker/run/docker.sock"} }
 ```
+
+When Docker is unavailable, `docker` has `{"available": false, "error": "…"}` instead.
 
 `version` defaults to `0.2.0-dev`; release builds set it with
 `-ldflags "-X main.version=0.2.0"`.
@@ -71,6 +74,30 @@ If `reason` is present the value is **unknown** and `value` must be ignored. `no
 ```
 
 `family` is `"4"`, `"6"` or `"46"` (dual-stack); the display label is `proto + family`, such as `tcp46`. Sockets are sorted by port, proto, address; holders by PID. `warnings` and `sockets` are always arrays, never `null`.
+
+A socket with a Docker backend holder and a matching published port may have
+`"containers"` (otherwise omitted):
+
+```json
+[{"id":"3f2a9c1b7d4e","name":"project-management-redis-1","image":"redis:7",
+  "compose_project":"project-management","compose_service":"redis",
+  "container_port":6379,"exact":true}]
+```
+
+IDs are shortened to 12 characters. `exact: false` indicates a wildcard inference.
+If Docker cannot be reached while a backend holder is present, warnings contain
+`Docker is not reachable; container names are unavailable.` once.
+
+Holders may have `"hints"` (otherwise omitted), for example:
+
+```json
+[{"code":"airplay_receiver","message":"Port 5000 is used by macOS AirPlay Receiver.",
+  "action":"System Settings → General → AirDrop & Handoff → turn off AirPlay Receiver",
+  "url":"x-apple.systempreferences:com.apple.AirDrop-Handoff-Settings.extension"}]
+```
+
+The settings path and URL are verified from macOS 26.4.1 system bundle metadata;
+the URL has not been UI-tested.
 
 Concurrent scans are merged into one, and a result is reused for at most 1 second. The cache is dropped as soon as a kill signal is sent, so a refresh right after a kill is fresh.
 

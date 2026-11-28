@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/tuannamm/portscope/internal/action"
+	"github.com/tuannamm/portscope/internal/docker"
 	"github.com/tuannamm/portscope/internal/kill"
 	"github.com/tuannamm/portscope/internal/model"
 	"github.com/tuannamm/portscope/internal/scan"
@@ -139,13 +140,29 @@ func run(args []string) error {
 			if *mine && (h.UID.Reason != "" || h.UID.Value != uid) {
 				continue
 			}
-			if *search != "" && !strings.Contains(strings.ToLower(fmt.Sprintf("%v %v %v %v", h.Name.Value, h.App.Value, h.Cwd.Value, h.Argv.Value)), strings.ToLower(*search)) {
+			searchText := fmt.Sprintf("%v %v %v %v", h.Name.Value, h.App.Value, h.Cwd.Value, h.Argv.Value)
+			if h.Executable.Reason == "" && docker.IsBackend(h.Executable.Value) {
+				for _, c := range s.Containers {
+					searchText += " " + c.Name + " " + c.Image + " " + c.ComposeProject + " " + c.ComposeService
+				}
+			}
+			if *search != "" && !strings.Contains(strings.ToLower(searchText), strings.ToLower(*search)) {
 				continue
 			}
 			hs = append(hs, h)
 		}
 		if len(hs) > 0 {
 			s.Holders = hs
+			hasBackend := false
+			for _, h := range hs {
+				if h.Executable.Reason == "" && docker.IsBackend(h.Executable.Value) {
+					hasBackend = true
+					break
+				}
+			}
+			if !hasBackend {
+				s.Containers = nil
+			}
 			filtered = append(filtered, s)
 		}
 	}
@@ -166,9 +183,19 @@ func run(args []string) error {
 			fmt.Printf("%d %s%s %s\n", s.Port, s.Proto, s.Family, s.Address)
 			for _, h := range s.Holders {
 				fmt.Printf("  PID: %d\n  Name: %s\n  User: %s (UID %s)\n  PPID: %s\n  Start: %s\n  Executable: %s\n  Argv: %s\n  CWD: %s\n  App: %s\n  Branch: %s\n", h.PID, val(h.Name), val(h.User), val(h.UID), val(h.PPID), val(h.Start), val(h.Executable), val(h.Argv), val(h.Cwd), val(h.App), val(h.Branch))
+				for _, hint := range h.Hints {
+					fmt.Printf("  Hint: %s\n  %s\n", hint.Message, hint.Action)
+				}
 				if h.ReportedOnly {
 					fmt.Println("  Reported owner; holder list may be incomplete.")
 				}
+			}
+			for _, c := range s.Containers {
+				inferred := ""
+				if !c.Exact {
+					inferred = " (inferred)"
+				}
+				fmt.Printf("  Container: %s (%s)%s\n    Image: %s\n    Compose: %s / %s\n    Container port: %d\n", c.Name, c.ID, inferred, c.Image, c.ComposeProject, c.ComposeService, c.ContainerPort)
 			}
 		}
 		return nil
@@ -181,7 +208,15 @@ func run(args []string) error {
 			if h.ReportedOnly {
 				n += "*"
 			}
-			fmt.Fprintf(w, "%d\t%s%s\t%s\t%d\t%s\t%s\t%s\t%s\n", s.Port, s.Proto, s.Family, s.Address, h.PID, n, cell(h.App), project(h), cell(h.User))
+			app := cell(h.App)
+			if h.Executable.Reason == "" && docker.IsBackend(h.Executable.Value) && len(s.Containers) > 0 {
+				names := make([]string, 0, len(s.Containers))
+				for _, c := range s.Containers {
+					names = append(names, c.Name)
+				}
+				app = "docker: " + strings.Join(names, ", ")
+			}
+			fmt.Fprintf(w, "%d\t%s%s\t%s\t%d\t%s\t%s\t%s\t%s\n", s.Port, s.Proto, s.Family, s.Address, h.PID, n, app, project(h), cell(h.User))
 		}
 	}
 	w.Flush()
@@ -234,6 +269,14 @@ func runKillWith(args []string, scanner func(context.Context) (model.Result, err
 			for _, h := range s.Holders {
 				fmt.Fprintf(os.Stderr, "port %d %s%s %s: PID %d %s user %s start %s\n", s.Port, s.Proto, s.Family, s.Address, h.PID, val(h.Name), val(h.User), val(h.Start))
 				fmt.Fprintf(os.Stderr, "  executable: %s; argv: %s\n", val(h.Executable), val(h.Argv))
+				for _, hint := range h.Hints {
+					fmt.Fprintf(os.Stderr, "  Hint: %s\n  %s\n", hint.Message, hint.Action)
+				}
+				if h.Executable.Reason == "" && docker.IsBackend(h.Executable.Value) {
+					for _, c := range s.Containers {
+						fmt.Fprintf(os.Stderr, "  Suggestion: docker stop %s\n", "'"+strings.ReplaceAll(c.Name, "'", "'\\''")+"'")
+					}
+				}
 				if h.ReportedOnly {
 					fmt.Fprintln(os.Stderr, "  reported owner; holder list may be incomplete")
 				}
