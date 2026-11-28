@@ -184,8 +184,9 @@ func TestUninstallRemovesExactlyWhatWasInstalled(t *testing.T) {
 	}
 	// Confirmed.
 	s.answer = true
-	if _, err := Uninstall(s.env, false, false, false); err != nil {
-		t.Fatal(err)
+	done, err := Uninstall(s.env, false, false, false)
+	if err != nil || len(done.Removed) != 3 || done.Removed[2] != s.env.SupportDir() {
+		t.Fatal(err, done.Removed)
 	}
 	if exists(r.Binary) || exists(s.env.ManifestPath()) || exists(s.env.SupportDir()) {
 		t.Fatal("installed files remain")
@@ -269,8 +270,20 @@ func TestUninstallKeepsSupportDirWithForeignFiles(t *testing.T) {
 	s.install(filepath.Join(s.root, "bin"))
 	foreign := filepath.Join(s.env.SupportDir(), "notes.txt")
 	os.WriteFile(foreign, []byte("x"), 0o644)
-	if _, err := Uninstall(s.env, true, false, false); err != nil || !exists(foreign) || exists(s.env.ManifestPath()) {
+	plan, err := Uninstall(s.env, true, false, false)
+	if err != nil || !exists(foreign) || exists(s.env.ManifestPath()) {
 		t.Fatal(err)
+	}
+	for _, r := range plan.Removed {
+		if r == s.env.SupportDir() {
+			t.Fatalf("support dir reported as removed but it was kept: %v", plan.Removed)
+		}
+	}
+	if len(plan.Removed) != 2 || plan.Removed[1] != s.env.ManifestPath() {
+		t.Fatalf("Removed = %v, want binary and manifest only", plan.Removed)
+	}
+	if !strings.Contains(strings.Join(s.logs, "\n"), s.env.SupportDir()+" (only if empty)") {
+		t.Fatalf("plan does not label the support dir: %v", s.logs)
 	}
 }
 

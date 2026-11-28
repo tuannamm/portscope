@@ -237,7 +237,8 @@ type Plan struct {
 	FromManifest bool
 	Binary       string
 	BinaryGone   bool     // manifest names a binary that no longer exists
-	Remove       []string // paths, in deletion order
+	Remove       []string // paths that will be removed, in deletion order (support dir only if empty)
+	Removed      []string // paths actually deleted (set by Uninstall when not a dry run)
 	Warnings     []string
 }
 
@@ -334,8 +335,11 @@ func uninstallManifest(e Env, m Manifest, yes, dryRun, force bool) (Plan, error)
 		if err := os.Remove(m.Binary); err != nil {
 			return p, fmt.Errorf("cannot delete %s: %w (nothing else was removed; fix permissions and retry)", m.Binary, err)
 		}
+		p.Removed = append(p.Removed, m.Binary)
 	}
-	return p, removeSupport(e)
+	gone, err := removeSupport(e)
+	p.Removed = append(p.Removed, gone...)
+	return p, err
 }
 
 func (e Env) show(p Plan, dryRun bool) {
@@ -347,20 +351,30 @@ func (e Env) show(p Plan, dryRun bool) {
 		verb = "would remove"
 	}
 	for _, r := range p.Remove {
+		if r == e.SupportDir() {
+			e.logf("%s: %s (only if empty)", verb, r)
+			continue
+		}
 		e.logf("%s: %s", verb, r)
 	}
 }
 
 // removeSupport deletes the manifest, then the support directory only if it is
 // then empty, so unrelated files are never removed.
-func removeSupport(e Env) error {
-	if err := os.Remove(e.ManifestPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+func removeSupport(e Env) (removed []string, err error) {
+	switch err := os.Remove(e.ManifestPath()); {
+	case err == nil:
+		removed = append(removed, e.ManifestPath())
+	case !errors.Is(err, os.ErrNotExist):
+		return removed, err
 	}
-	if err := os.Remove(e.SupportDir()); err != nil && !errors.Is(err, os.ErrNotExist) {
+	switch err := os.Remove(e.SupportDir()); {
+	case err == nil:
+		removed = append(removed, e.SupportDir())
+	case !errors.Is(err, os.ErrNotExist):
 		e.logf("left %s in place (not empty)", e.SupportDir())
 	}
-	return nil
+	return removed, nil
 }
 
 func uninstallLoose(e Env, dryRun bool) (Plan, error) {
@@ -395,5 +409,6 @@ func uninstallLoose(e Env, dryRun bool) (Plan, error) {
 	if err := os.Remove(exe); err != nil {
 		return p, fmt.Errorf("cannot delete %s: %w", exe, err)
 	}
+	p.Removed = []string{exe}
 	return p, nil
 }

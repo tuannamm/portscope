@@ -129,7 +129,7 @@ func runUninstallWith(args []string, env install.Env, stdout, stderr io.Writer) 
 	if *dry {
 		fmt.Fprintln(stdout, "Dry run: nothing was removed.")
 	} else {
-		fmt.Fprintf(stdout, "Removed %s\n", strings.Join(plan.Remove, ", "))
+		fmt.Fprintf(stdout, "Removed %s\n", strings.Join(plan.Removed, ", "))
 	}
 	return nil
 }
