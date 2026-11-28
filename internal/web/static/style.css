@@ -564,7 +564,7 @@ input {
 
 .ports-table {
   width: 100%;
-  min-width: 880px;
+  min-width: 930px;
   border-collapse: separate;
   border-spacing: 0;
   table-layout: fixed;
@@ -613,15 +613,29 @@ input {
   white-space: nowrap;
 }
 
-.col-port { width: 64px; }
+.col-port { width: 62px; }
 .col-proto { width: 72px; }
-.col-addr { width: 108px; }
-.col-pid { width: 68px; }
-.col-process { width: 152px; }
+.col-addr { width: 104px; }
+.col-pid { width: 66px; }
+.col-process { width: 148px; }
 .col-app { width: 112px; }
-.col-project { width: auto; min-width: 160px; }
-.col-user { width: 96px; }
-.col-action { width: 60px; text-align: right; }
+.col-project { width: auto; min-width: 170px; }
+.col-user { width: 158px; }
+.col-action { width: 64px; text-align: right; }
+
+.th-narrow-sub,
+.proto-sub-addr,
+.process-sub-app {
+  display: none;
+}
+
+.proto-cell-stack,
+.process-cell-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
 
 .cell-mono {
   font-family: var(--font-mono);
@@ -637,6 +651,7 @@ input {
 .cell-action {
   text-align: right;
   overflow: visible;
+  text-overflow: clip;
 }
 
 .proto-badge {
@@ -1057,13 +1072,65 @@ input {
     right: 0;
     bottom: 0;
     z-index: 20;
-    width: min(420px, 92vw);
+    width: min(400px, 92vw);
     max-width: 92vw;
     box-shadow: var(--shadow-lg);
+  }
+
+  .ports-table {
+    min-width: 640px;
   }
 
   .col-addr,
   .col-app {
     display: none;
   }
+
+  .th-narrow-sub {
+    display: inline;
+    font-weight: 600;
+    opacity: 0.85;
+  }
+
+  .proto-cell-stack,
+  .process-cell-stack {
+    gap: 2px;
+  }
+
+  .proto-sub-addr {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 11px;
+    line-height: 1.25;
+    color: var(--text-secondary);
+  }
+
+  .process-sub-app {
+    display: inline-block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 11.5px;
+    line-height: 1.25;
+    color: var(--text-muted);
+  }
+
+  .process-sub-app.has-app {
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    color: var(--accent-text);
+    font-weight: 500;
+  }
+
+  .col-port { width: 56px; }
+  .col-proto { width: 104px; }
+  .col-pid { width: 62px; }
+  .col-process { width: 156px; }
+  .col-project { width: auto; min-width: 120px; }
+  .col-user { width: 152px; }
+  .col-action { width: 64px; }
 }

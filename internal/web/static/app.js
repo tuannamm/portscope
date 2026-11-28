@@ -268,7 +268,30 @@ function shortenHome(pathStr, home) {
   return pathStr;
 }
 
-function formatProjectCell(holder, home) {
+function compactPathMiddle(pathStr, maxLen = 38) {
+  if (!pathStr || pathStr.length <= maxLen) {
+    return pathStr;
+  }
+  const parts = pathStr.split("/").filter((p, idx) => p.length > 0 || idx === 0);
+  if (parts.length >= 4) {
+    const head = parts[0] === "" ? `/${parts[1]}` : `${parts[0]}/${parts[1]}`;
+    const tail2 = `${parts[parts.length - 2]}/${parts[parts.length - 1]}`;
+    const candidate2 = `${head}/…/${tail2}`;
+    if (candidate2.length <= maxLen + 6) {
+      return candidate2;
+    }
+    const tail1 = parts[parts.length - 1];
+    const candidate1 = `${head}/…/${tail1}`;
+    if (candidate1.length <= maxLen + 6) {
+      return candidate1;
+    }
+  }
+  const keepHead = Math.max(10, Math.floor((maxLen - 1) * 0.45));
+  const keepTail = Math.max(12, maxLen - 1 - keepHead);
+  return `${pathStr.slice(0, keepHead)}…${pathStr.slice(-keepTail)}`;
+}
+
+function formatProjectCell(holder, home, { compact = true } = {}) {
   const cwdReason = fieldReason(holder.cwd);
   const branchReason = fieldReason(holder.branch);
 
@@ -282,8 +305,9 @@ function formatProjectCell(holder, home) {
   }
 
   const shortCwd = shortenHome(rawCwd, home);
+  const displayCwd = compact ? compactPathMiddle(shortCwd, 38) : shortCwd;
   const rawBranch = isKnown(holder.branch) && typeof holder.branch.value === "string" ? holder.branch.value : "";
-  const text = rawBranch ? `${shortCwd} · ${rawBranch}` : shortCwd;
+  const text = rawBranch ? `${displayCwd} · ${rawBranch}` : displayCwd;
   const tooltip = rawBranch ? `${rawCwd} · ${rawBranch}` : rawCwd;
   return { text, tooltip, unknown: false };
 }
@@ -576,9 +600,14 @@ function createTableRow(key) {
 
   const tdProto = document.createElement("td");
   tdProto.className = "col-proto";
+  const protoStack = document.createElement("div");
+  protoStack.className = "proto-cell-stack";
   const protoBadge = document.createElement("span");
   protoBadge.className = "proto-badge";
-  tdProto.appendChild(protoBadge);
+  const protoSubAddr = document.createElement("span");
+  protoSubAddr.className = "proto-sub-addr cell-mono";
+  protoStack.append(protoBadge, protoSubAddr);
+  tdProto.appendChild(protoStack);
 
   const tdAddr = document.createElement("td");
   tdAddr.className = "col-addr cell-mono";
@@ -588,6 +617,8 @@ function createTableRow(key) {
 
   const tdProcess = document.createElement("td");
   tdProcess.className = "col-process";
+  const procStack = document.createElement("div");
+  procStack.className = "process-cell-stack";
   const procInner = document.createElement("span");
   procInner.className = "process-cell-inner";
   const procName = document.createElement("span");
@@ -597,7 +628,10 @@ function createTableRow(key) {
   procReported.title = REPORTED_ONLY_TOOLTIP;
   procReported.hidden = true;
   procInner.append(procName, procReported);
-  tdProcess.appendChild(procInner);
+  const procSubApp = document.createElement("span");
+  procSubApp.className = "process-sub-app";
+  procStack.append(procInner, procSubApp);
+  tdProcess.appendChild(procStack);
 
   const tdApp = document.createElement("td");
   tdApp.className = "col-app";
@@ -624,10 +658,12 @@ function createTableRow(key) {
     refs: {
       tdPort,
       protoBadge,
+      protoSubAddr,
       tdAddr,
       tdPid,
       procName,
       procReported,
+      procSubApp,
       tdApp,
       tdProject,
       tdUser,
@@ -681,6 +717,8 @@ function patchTableRow(entry, row, home, isSelected) {
   if (prev.addr !== addrText) {
     refs.tdAddr.textContent = addrText;
     refs.tdAddr.title = addrText;
+    refs.protoSubAddr.textContent = addrText;
+    refs.protoSubAddr.title = addrText;
     prev.addr = addrText;
   }
 
@@ -707,6 +745,12 @@ function patchTableRow(entry, row, home, isSelected) {
 
   const appInfo = formatStringCell(holder.app);
   updateCell(refs.tdApp, appInfo.text, appInfo.tooltip, appInfo.unknown, prev, "app");
+  updateCell(refs.procSubApp, appInfo.text, appInfo.tooltip, appInfo.unknown, prev, "subApp");
+  const hasApp = !appInfo.unknown && appInfo.text !== "—";
+  if (prev.hasApp !== hasApp) {
+    refs.procSubApp.classList.toggle("has-app", hasApp);
+    prev.hasApp = hasApp;
+  }
 
   const projInfo = formatProjectCell(holder, home);
   updateCell(refs.tdProject, projInfo.text, projInfo.tooltip, projInfo.unknown, prev, "proj");
@@ -1063,9 +1107,22 @@ function renderKillDialog() {
     els.killDialogWarnings.hidden = true;
   }
 
+  const home = state.meta && typeof state.meta.home === "string" ? state.meta.home : "";
+  const projInfo = formatProjectCell(holder, home, { compact: false });
+  const projReason =
+    fieldReason(holder.cwd) || (projInfo.text === "—" ? fieldReason(holder.branch) : "");
+
   els.killDialogDetails.replaceChildren();
   appendDetailField(els.killDialogDetails, "PID", { text: String(holder.pid), mono: true });
   appendDetailField(els.killDialogDetails, "Process", buildValueDetail(holder.name));
+  appendDetailField(els.killDialogDetails, "App", buildValueDetail(holder.app));
+  appendDetailField(els.killDialogDetails, "Project", {
+    text: projInfo.text,
+    tooltip: projInfo.tooltip,
+    reason: projReason,
+    mono: !projInfo.unknown && projInfo.text !== "—",
+    unknown: projInfo.unknown,
+  });
   appendDetailField(els.killDialogDetails, "User", buildValueDetail(holder.user));
   appendDetailField(els.killDialogDetails, "Port", {
     text: `${socket.port} (${socket.proto}${socket.family} ${socket.address})`,
