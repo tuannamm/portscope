@@ -94,8 +94,25 @@ func Discover(ctx context.Context) ([]Mapping, Source, error) {
 	if err != nil {
 		return nil, Source{}, err
 	}
+	return discoverCandidates(ctx, paths)
+}
+
+// socketAttemptsError adds fallback context while retaining the original error chain.
+type socketAttemptsError struct {
+	paths []string
+	last  error
+}
+
+func (e *socketAttemptsError) Error() string {
+	return fmt.Sprintf("%s: no reachable socket (tried: %s); last error: %s", ErrUnavailable, strings.Join(e.paths, ", "), strings.TrimPrefix(e.last.Error(), ErrUnavailable.Error()+": "))
+}
+func (e *socketAttemptsError) Unwrap() error { return e.last }
+
+func discoverCandidates(ctx context.Context, paths []string) ([]Mapping, Source, error) {
 	var last error
+	var tried []string
 	for _, path := range paths {
+		tried = append(tried, path)
 		ms, err := discoverSocket(ctx, path)
 		if err == nil {
 			return ms, Source{Socket: path}, nil
@@ -108,7 +125,10 @@ func Discover(ctx context.Context) ([]Mapping, Source, error) {
 			break
 		}
 	}
-	return nil, Source{}, fmt.Errorf("%w: %w", ErrUnavailable, last)
+	if len(tried) == 1 {
+		return nil, Source{}, last
+	}
+	return nil, Source{}, &socketAttemptsError{paths: tried, last: last}
 }
 
 func discoverSocket(ctx context.Context, path string) ([]Mapping, error) {

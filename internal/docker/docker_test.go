@@ -125,11 +125,12 @@ func TestProbe(t *testing.T) {
 	if !status.Available || status.Socket != path || status.Error != "" {
 		t.Fatalf("available: %+v", status)
 	}
-	t.Setenv("DOCKER_HOST", "unix:///nonexistent/portscope.sock")
+	t.Setenv("DOCKER_HOST", "unix:///nonexistent")
 	status = Probe(context.Background())
 	if status.Available || status.Socket != "" || status.Error == "" {
 		t.Fatalf("unavailable: %+v", status)
 	}
+	t.Logf("DOCKER_HOST=unix:///nonexistent Probe error: %s", status.Error)
 	t.Setenv("DOCKER_HOST", "tcp://localhost:2375")
 	status = Probe(context.Background())
 	if status.Available || !strings.Contains(status.Error, "unsupported") {
@@ -146,4 +147,31 @@ func TestProbeTimeout(t *testing.T) {
 	if status.Available || status.Error == "" || time.Since(start) > time.Second {
 		t.Fatalf("status %+v elapsed %v", status, time.Since(start))
 	}
+}
+
+func TestUnavailablePrefix(t *testing.T) {
+	t.Run("DOCKER_HOST", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "missing.sock")
+		t.Setenv("DOCKER_HOST", "unix://"+path)
+		_, _, err := Discover(context.Background())
+		if !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("not unavailable: %v", err)
+		}
+		if strings.Count(err.Error(), "docker unavailable:") != 1 || !strings.HasPrefix(err.Error(), "docker unavailable: socket "+path+": ") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+	t.Run("fallbacks", func(t *testing.T) {
+		dir := t.TempDir()
+		paths := []string{filepath.Join(dir, "desktop.sock"), filepath.Join(dir, "orbstack.sock"), filepath.Join(dir, "colima.sock")}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_, _, err := discoverCandidates(ctx, paths)
+		if !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("not unavailable: %v", err)
+		}
+		if strings.Count(err.Error(), "docker unavailable:") != 1 || !strings.HasPrefix(err.Error(), "docker unavailable: no reachable socket (tried: "+strings.Join(paths, ", ")+"); last error: socket "+paths[2]+": ") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
 }
