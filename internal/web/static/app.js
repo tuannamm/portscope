@@ -2,6 +2,16 @@ const TOKEN_STORAGE_KEY = "portscope_api_token";
 const DEFAULT_REFRESH_MS = 3000;
 const KILL_TERM_TIMEOUT_MS = 3000;
 const REPORTED_ONLY_TOOLTIP = "Reported owner; holder list may be incomplete";
+const DOCKER_BACKEND_BASENAMES = new Set([
+  "com.docker.backend",
+  "vpnkit-bridge",
+  "OrbStack",
+  "OrbStack Helper",
+  "rancher-desktop",
+  "lima-hostagent",
+  "limactl",
+  "colima",
+]);
 
 const state = {
   token: "",
@@ -35,6 +45,12 @@ const state = {
     busy: false,
     returnFocusEl: null,
   },
+  freePort: {
+    open: false,
+    proto: "tcp",
+    busy: false,
+    copyText: "",
+  },
 };
 
 const rowDomCache = new Map();
@@ -42,6 +58,7 @@ const rowDomCache = new Map();
 const els = {
   metaVersion: document.getElementById("meta-version"),
   metaUser: document.getElementById("meta-user"),
+  metaDocker: document.getElementById("meta-docker"),
   scanStatus: document.getElementById("scan-status"),
   autoRefreshBtn: document.getElementById("auto-refresh-btn"),
   autoRefreshLabel: document.getElementById("auto-refresh-label"),
@@ -52,6 +69,23 @@ const els = {
   filterUdp: document.getElementById("filter-udp"),
   filterMine: document.getElementById("filter-mine"),
   rowCount: document.getElementById("row-count"),
+
+  freePortBtn: document.getElementById("free-port-btn"),
+  freePortPopover: document.getElementById("free-port-popover"),
+  freeCloseBtn: document.getElementById("free-close-btn"),
+  freePortForm: document.getElementById("free-port-form"),
+  freeStartInput: document.getElementById("free-start-input"),
+  freeCountInput: document.getElementById("free-count-input"),
+  freeProtoTcp: document.getElementById("free-proto-tcp"),
+  freeProtoUdp: document.getElementById("free-proto-udp"),
+  freeSubmitBtn: document.getElementById("free-submit-btn"),
+  freeErrorMsg: document.getElementById("free-error-msg"),
+  freeResultBox: document.getElementById("free-result-box"),
+  freeResultLabel: document.getElementById("free-result-label"),
+  freeCopyBtn: document.getElementById("free-copy-btn"),
+  freePortsList: document.getElementById("free-ports-list"),
+  freeCheckedMeta: document.getElementById("free-checked-meta"),
+  freeNoteText: document.getElementById("free-note-text"),
 
   warningsBanner: document.getElementById("warnings-banner"),
   warningsList: document.getElementById("warnings-list"),
@@ -65,6 +99,7 @@ const els = {
   refusalBanner: document.getElementById("refusal-banner"),
   refusalTitle: document.getElementById("refusal-title"),
   refusalMessage: document.getElementById("refusal-message"),
+  refusalHints: document.getElementById("refusal-hints"),
   refusalCliWrap: document.getElementById("refusal-cli-wrap"),
   refusalCliCmd: document.getElementById("refusal-cli-cmd"),
   refusalCopyBtn: document.getElementById("refusal-copy-btn"),
@@ -88,11 +123,15 @@ const els = {
   detailDrawer: document.getElementById("detail-drawer"),
   drawerProcessName: document.getElementById("drawer-process-name"),
   drawerReportedBadge: document.getElementById("drawer-reported-badge"),
+  drawerHintBadge: document.getElementById("drawer-hint-badge"),
   drawerSocketSummary: document.getElementById("drawer-socket-summary"),
   drawerKillBtn: document.getElementById("drawer-kill-btn"),
   drawerCloseBtn: document.getElementById("drawer-close-btn"),
   drawerStaleBanner: document.getElementById("drawer-stale-banner"),
   drawerReportedBanner: document.getElementById("drawer-reported-banner"),
+  drawerHintsSection: document.getElementById("drawer-hints-section"),
+  drawerContainersSection: document.getElementById("drawer-containers-section"),
+  drawerContainersList: document.getElementById("drawer-containers-list"),
   drawerFields: document.getElementById("drawer-fields"),
   drawerArgvNote: document.getElementById("drawer-argv-note"),
   drawerArgvCode: document.getElementById("drawer-argv-code"),
@@ -105,6 +144,9 @@ const els = {
   killDialogDesc: document.getElementById("kill-dialog-desc"),
   killDialogWarnings: document.getElementById("kill-dialog-warnings"),
   killDialogWarningsList: document.getElementById("kill-dialog-warnings-list"),
+  killDialogDockerStop: document.getElementById("kill-dialog-docker-stop"),
+  killDialogDockerCmd: document.getElementById("kill-dialog-docker-cmd"),
+  killDialogDockerCopy: document.getElementById("kill-dialog-docker-copy"),
   killDialogDetails: document.getElementById("kill-dialog-details"),
   killDialogArgvWrap: document.getElementById("kill-dialog-argv-wrap"),
   killDialogArgv: document.getElementById("kill-dialog-argv"),
@@ -155,12 +197,13 @@ function clearStoredToken() {
 }
 
 class ApiError extends Error {
-  constructor(status, code, message, isNetwork = false) {
+  constructor(status, code, message, isNetwork = false, payload = null) {
     super(message || code || `HTTP ${status}`);
     this.name = "ApiError";
     this.status = status;
     this.code = code || "unknown";
     this.isNetwork = isNetwork;
+    this.payload = payload;
   }
 }
 
@@ -207,7 +250,7 @@ async function apiRequest(path, options = {}) {
       errObj && typeof errObj.message === "string"
         ? errObj.message
         : `Request failed with HTTP ${response.status}`;
-    throw new ApiError(response.status, code, msg, false);
+    throw new ApiError(response.status, code, msg, false, payload);
   }
 
   return payload;
@@ -357,6 +400,169 @@ function formatArgvText(argvVal) {
   return argvVal.value.map((part) => String(part)).join(" ");
 }
 
+function pathBasename(p) {
+  if (!p || typeof p !== "string") {
+    return "";
+  }
+  const clean = p.length > 1 && p.endsWith("/") ? p.slice(0, -1) : p;
+  const idx = clean.lastIndexOf("/");
+  return idx >= 0 ? clean.slice(idx + 1) : clean;
+}
+
+function isHolderDockerBackend(holder) {
+  if (!holder || typeof holder !== "object") {
+    return false;
+  }
+  if (isKnown(holder.executable) && typeof holder.executable.value === "string") {
+    if (DOCKER_BACKEND_BASENAMES.has(pathBasename(holder.executable.value))) {
+      return true;
+    }
+  }
+  if (isKnown(holder.name) && typeof holder.name.value === "string") {
+    if (DOCKER_BACKEND_BASENAMES.has(pathBasename(holder.name.value))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function getRowContainers(row) {
+  if (!row || !row.socket || !Array.isArray(row.socket.containers) || row.socket.containers.length === 0) {
+    return [];
+  }
+  if (!isHolderDockerBackend(row.holder)) {
+    return [];
+  }
+  return row.socket.containers.filter((c) => c && typeof c === "object");
+}
+
+function formatContainerDisplayName(c) {
+  if (!c || typeof c !== "object") {
+    return "container";
+  }
+  if (typeof c.name === "string" && c.name.length > 0) {
+    return c.name;
+  }
+  if (typeof c.id === "string" && c.id.length > 0) {
+    return c.id.slice(0, 12);
+  }
+  return "container";
+}
+
+function formatContainerTooltip(c) {
+  if (!c || typeof c !== "object") {
+    return "";
+  }
+  const name = formatContainerDisplayName(c);
+  const inferred = c.exact === false;
+  const parts = [`Container: ${name}${inferred ? " (inferred)" : ""}`];
+  if (typeof c.image === "string" && c.image) {
+    parts.push(`Image: ${c.image}`);
+  }
+  const compose = [c.compose_project, c.compose_service].filter(Boolean).join(" / ");
+  if (compose) {
+    parts.push(`Compose: ${compose}`);
+  }
+  if (typeof c.container_port === "number" && c.container_port > 0) {
+    parts.push(`Container port: ${c.container_port}`);
+  }
+  if (typeof c.id === "string" && c.id) {
+    parts.push(`ID: ${c.id.slice(0, 12)}`);
+  }
+  return parts.join(" · ");
+}
+
+function buildDockerStopCommand(containers) {
+  if (!Array.isArray(containers) || containers.length === 0) {
+    return "";
+  }
+  const seen = new Set();
+  const targets = [];
+  for (const c of containers) {
+    const t =
+      c && typeof c.name === "string" && c.name.trim()
+        ? c.name.trim()
+        : c && typeof c.id === "string" && c.id.trim()
+        ? c.id.trim().slice(0, 12)
+        : "";
+    if (t && !seen.has(t)) {
+      seen.add(t);
+      targets.push(t);
+    }
+  }
+  if (targets.length === 0) {
+    return "";
+  }
+  return `docker stop ${targets.join(" ")}`;
+}
+
+function getRowHints(row) {
+  if (!row || !row.holder || !Array.isArray(row.holder.hints)) {
+    return [];
+  }
+  return row.holder.hints.filter((h) => h && typeof h === "object" && (h.message || h.action));
+}
+
+function isSafeHintUrl(rawUrl) {
+  if (typeof rawUrl !== "string" || rawUrl.length === 0) {
+    return false;
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\s\u0000-\u001f]/.test(trimmed)) {
+    return false;
+  }
+  return trimmed.startsWith("x-apple.systempreferences:");
+}
+
+function formatHintsTooltip(hints) {
+  if (!Array.isArray(hints) || hints.length === 0) {
+    return "";
+  }
+  return hints
+    .map((h) => [h.message, h.action].filter(Boolean).join(" — "))
+    .filter(Boolean)
+    .join("\n");
+}
+
+function buildHintCardNodes(hints) {
+  const frag = document.createDocumentFragment();
+  if (!Array.isArray(hints)) {
+    return frag;
+  }
+  for (const h of hints) {
+    const card = document.createElement("div");
+    card.className = "hint-card";
+
+    if (h.message) {
+      const title = document.createElement("p");
+      title.className = "hint-card-title";
+      title.textContent = `ⓘ ${h.message}`;
+      card.appendChild(title);
+    }
+
+    if (h.action) {
+      const action = document.createElement("p");
+      action.className = "hint-card-action";
+      action.textContent = String(h.action);
+      card.appendChild(action);
+    }
+
+    if (isSafeHintUrl(h.url)) {
+      const links = document.createElement("div");
+      links.className = "hint-card-links";
+      const link = document.createElement("a");
+      link.className = "btn btn-secondary btn-sm hint-settings-link";
+      link.setAttribute("href", h.url.trim());
+      link.textContent = "Open System Settings";
+      links.appendChild(link);
+      card.appendChild(links);
+    }
+
+    frag.appendChild(card);
+  }
+  return frag;
+}
+
 function makeRowKey(socket, holder) {
   return `${socket.proto}|${socket.family}|${socket.address}|${socket.port}|${holder.pid}`;
 }
@@ -400,6 +606,22 @@ function rowMatchesSearch(row, tokens) {
   if (isKnown(holder.executable) && holder.executable.value) parts.push(String(holder.executable.value));
   const argvStr = formatArgvText(holder.argv);
   if (argvStr) parts.push(argvStr);
+
+  const containers = getRowContainers(row);
+  for (const c of containers) {
+    if (c.name) parts.push(String(c.name));
+    if (c.image) parts.push(String(c.image));
+    if (c.compose_project) parts.push(String(c.compose_project));
+    if (c.compose_service) parts.push(String(c.compose_service));
+    if (c.id) parts.push(String(c.id));
+    if (c.container_port) parts.push(String(c.container_port));
+  }
+
+  const hints = getRowHints(row);
+  for (const h of hints) {
+    if (h.code) parts.push(String(h.code));
+    if (h.message) parts.push(String(h.message));
+  }
 
   const haystack = parts.join(" ").toLowerCase();
   for (const tok of tokens) {
@@ -500,6 +722,7 @@ function renderMeta() {
   if (!state.meta) {
     els.metaVersion.hidden = true;
     els.metaUser.hidden = true;
+    els.metaDocker.hidden = true;
     return;
   }
   if (state.meta.version) {
@@ -511,6 +734,21 @@ function renderMeta() {
     els.metaUser.textContent = state.meta.user;
     els.metaUser.title = `Signed-in OS user (UID ${state.meta.uid})`;
     els.metaUser.hidden = false;
+  }
+  if (state.meta.docker && typeof state.meta.docker === "object") {
+    const d = state.meta.docker;
+    els.metaDocker.classList.toggle("meta-pill-ok", Boolean(d.available));
+    els.metaDocker.classList.toggle("meta-pill-warn", !d.available);
+    if (d.available) {
+      els.metaDocker.textContent = "Docker";
+      els.metaDocker.title = d.socket ? `Docker connected (${d.socket})` : "Docker connected";
+    } else {
+      els.metaDocker.textContent = "Docker off";
+      els.metaDocker.title = d.error ? `Docker unavailable: ${d.error}` : "Docker unavailable";
+    }
+    els.metaDocker.hidden = false;
+  } else {
+    els.metaDocker.hidden = true;
   }
 }
 
@@ -530,9 +768,16 @@ function renderWarnings() {
   els.warningsBanner.hidden = false;
 }
 
-function showRefusalBanner({ title, message, cliCommand = "" }) {
+function showRefusalBanner({ title, message, cliCommand = "", hints = [] }) {
   els.refusalTitle.textContent = title;
   els.refusalMessage.textContent = message;
+  if (Array.isArray(hints) && hints.length > 0) {
+    els.refusalHints.replaceChildren(buildHintCardNodes(hints));
+    els.refusalHints.hidden = false;
+  } else {
+    els.refusalHints.replaceChildren();
+    els.refusalHints.hidden = true;
+  }
   if (cliCommand) {
     els.refusalCliCmd.textContent = cliCommand;
     els.refusalCliWrap.hidden = false;
@@ -627,7 +872,10 @@ function createTableRow(key) {
   procReported.className = "reported-badge";
   procReported.title = REPORTED_ONLY_TOOLTIP;
   procReported.hidden = true;
-  procInner.append(procName, procReported);
+  const procHint = document.createElement("span");
+  procHint.className = "hint-badge";
+  procHint.hidden = true;
+  procInner.append(procName, procReported, procHint);
   const procSubApp = document.createElement("span");
   procSubApp.className = "process-sub-app";
   procStack.append(procInner, procSubApp);
@@ -663,6 +911,7 @@ function createTableRow(key) {
       tdPid,
       procName,
       procReported,
+      procHint,
       procSubApp,
       tdApp,
       tdProject,
@@ -743,13 +992,78 @@ function patchTableRow(entry, row, home, isSelected) {
     prev.reportedOnly = reportedOnly;
   }
 
-  const appInfo = formatStringCell(holder.app);
-  updateCell(refs.tdApp, appInfo.text, appInfo.tooltip, appInfo.unknown, prev, "app");
-  updateCell(refs.procSubApp, appInfo.text, appInfo.tooltip, appInfo.unknown, prev, "subApp");
-  const hasApp = !appInfo.unknown && appInfo.text !== "—";
-  if (prev.hasApp !== hasApp) {
-    refs.procSubApp.classList.toggle("has-app", hasApp);
-    prev.hasApp = hasApp;
+  const hints = getRowHints(row);
+  const hintTooltip = formatHintsTooltip(hints);
+  if (prev.hintTooltip !== hintTooltip) {
+    const hasHints = hints.length > 0;
+    refs.procHint.hidden = !hasHints;
+    refs.procHint.textContent = hasHints ? "ⓘ" : "";
+    if (hasHints) {
+      refs.procHint.title = hintTooltip;
+      refs.procHint.setAttribute("aria-label", hintTooltip);
+    } else {
+      refs.procHint.removeAttribute("title");
+      refs.procHint.removeAttribute("aria-label");
+    }
+    prev.hintTooltip = hintTooltip;
+  }
+
+  const containers = getRowContainers(row);
+  const containersSig = containers.length > 0 ? JSON.stringify(containers) : "";
+  if (containersSig) {
+    if (prev.containersSig !== containersSig) {
+      refs.tdApp.classList.remove("is-unknown");
+      refs.procSubApp.classList.remove("is-unknown");
+      refs.procSubApp.classList.remove("has-app");
+      prev.appText = undefined;
+      prev.subAppText = undefined;
+      prev.hasApp = false;
+
+      const buildBadges = () => {
+        const wrap = document.createElement("span");
+        wrap.className = "container-badges-wrap";
+        for (const c of containers) {
+          const badge = document.createElement("span");
+          badge.className = "container-badge";
+          badge.title = formatContainerTooltip(c);
+
+          const nameSpan = document.createElement("span");
+          nameSpan.className = "container-badge-name";
+          nameSpan.textContent = formatContainerDisplayName(c);
+          badge.appendChild(nameSpan);
+
+          if (c.exact === false) {
+            const infSpan = document.createElement("span");
+            infSpan.className = "container-badge-inferred";
+            infSpan.textContent = " (inferred)";
+            badge.appendChild(infSpan);
+          }
+          wrap.appendChild(badge);
+        }
+        return wrap;
+      };
+
+      const combinedTooltip = containers.map(formatContainerTooltip).filter(Boolean).join("\n");
+      refs.tdApp.replaceChildren(buildBadges());
+      refs.tdApp.title = combinedTooltip;
+      refs.procSubApp.replaceChildren(buildBadges());
+      refs.procSubApp.title = combinedTooltip;
+      prev.containersSig = containersSig;
+    }
+  } else {
+    if (prev.containersSig) {
+      refs.tdApp.replaceChildren();
+      refs.procSubApp.replaceChildren();
+      prev.containersSig = "";
+    }
+    const appInfo = formatStringCell(holder.app);
+    updateCell(refs.tdApp, appInfo.text, appInfo.tooltip, appInfo.unknown, prev, "app");
+    updateCell(refs.procSubApp, appInfo.text, appInfo.tooltip, appInfo.unknown, prev, "subApp");
+    const hasApp = !appInfo.unknown && appInfo.text !== "—";
+    if (prev.hasApp !== hasApp) {
+      refs.procSubApp.classList.toggle("has-app", hasApp);
+      prev.hasApp = hasApp;
+    }
   }
 
   const projInfo = formatProjectCell(holder, home);
@@ -930,6 +1244,85 @@ function renderDetailDrawer() {
   const nameInfo = formatStringCell(holder.name);
   els.drawerProcessName.textContent = nameInfo.text === "—" ? `PID ${holder.pid}` : nameInfo.text;
   els.drawerReportedBadge.hidden = !holder.reported_only;
+
+  const hints = getRowHints(row);
+  if (hints.length > 0) {
+    const hintTooltip = formatHintsTooltip(hints);
+    els.drawerHintBadge.title = hintTooltip;
+    els.drawerHintBadge.setAttribute("aria-label", hintTooltip);
+    els.drawerHintBadge.hidden = false;
+    els.drawerHintsSection.replaceChildren(buildHintCardNodes(hints));
+    els.drawerHintsSection.hidden = false;
+  } else {
+    els.drawerHintBadge.removeAttribute("title");
+    els.drawerHintBadge.removeAttribute("aria-label");
+    els.drawerHintBadge.hidden = true;
+    els.drawerHintsSection.replaceChildren();
+    els.drawerHintsSection.hidden = true;
+  }
+
+  const containers = getRowContainers(row);
+  if (containers.length > 0) {
+    els.drawerContainersList.replaceChildren();
+    for (const c of containers) {
+      const card = document.createElement("div");
+      card.className = "container-card";
+
+      const header = document.createElement("div");
+      header.className = "container-card-header";
+      const cName = document.createElement("span");
+      cName.className = "container-card-name";
+      cName.textContent =
+        c.exact === false
+          ? `${formatContainerDisplayName(c)} (inferred)`
+          : formatContainerDisplayName(c);
+      header.appendChild(cName);
+
+      const stopCmd = buildDockerStopCommand([c]);
+      if (stopCmd) {
+        const copyStopBtn = document.createElement("button");
+        copyStopBtn.type = "button";
+        copyStopBtn.className = "btn btn-secondary btn-sm";
+        copyStopBtn.textContent = "Copy docker stop";
+        copyStopBtn.title = stopCmd;
+        copyStopBtn.addEventListener("click", () => {
+          copyTextWithFeedback(stopCmd, `Copied: ${stopCmd}`);
+        });
+        header.appendChild(copyStopBtn);
+      }
+      card.appendChild(header);
+
+      const grid = document.createElement("dl");
+      grid.className = "container-card-grid";
+
+      const addRow = (label, value) => {
+        const dt = document.createElement("dt");
+        dt.textContent = label;
+        const dd = document.createElement("dd");
+        dd.textContent = value || "—";
+        grid.append(dt, dd);
+      };
+
+      addRow("ID", c.id ? String(c.id).slice(0, 12) : "—");
+      addRow("Image", c.image ? String(c.image) : "—");
+      const compose = [c.compose_project, c.compose_service].filter(Boolean).join(" / ");
+      addRow("Compose", compose || "—");
+      addRow(
+        "Port",
+        typeof c.container_port === "number" && c.container_port > 0
+          ? `${c.container_port}/${socket.proto}${c.exact === false ? " (inferred)" : ""}`
+          : "—"
+      );
+
+      card.appendChild(grid);
+      els.drawerContainersList.appendChild(card);
+    }
+    els.drawerContainersSection.hidden = false;
+  } else {
+    els.drawerContainersList.replaceChildren();
+    els.drawerContainersSection.hidden = true;
+  }
+
   els.drawerSocketSummary.textContent = `${socket.port} · ${socket.proto}${socket.family} · ${socket.address}`;
 
   els.drawerStaleBanner.hidden = Boolean(liveRow);
@@ -1111,11 +1504,36 @@ function renderKillDialog() {
   const projInfo = formatProjectCell(holder, home, { compact: false });
   const projReason =
     fieldReason(holder.cwd) || (projInfo.text === "—" ? fieldReason(holder.branch) : "");
+  const containers = getRowContainers(dlg.row);
+  const dockerStopCmd = buildDockerStopCommand(containers);
+
+  if (dockerStopCmd) {
+    els.killDialogDockerCmd.textContent = dockerStopCmd;
+    els.killDialogDockerStop.hidden = false;
+  } else {
+    els.killDialogDockerCmd.textContent = "";
+    els.killDialogDockerStop.hidden = true;
+  }
 
   els.killDialogDetails.replaceChildren();
   appendDetailField(els.killDialogDetails, "PID", { text: String(holder.pid), mono: true });
   appendDetailField(els.killDialogDetails, "Process", buildValueDetail(holder.name));
-  appendDetailField(els.killDialogDetails, "App", buildValueDetail(holder.app));
+  if (containers.length > 0) {
+    const containerText = containers
+      .map((c) =>
+        c.exact === false
+          ? `${formatContainerDisplayName(c)} (inferred)`
+          : formatContainerDisplayName(c)
+      )
+      .join(", ");
+    appendDetailField(els.killDialogDetails, "App", {
+      text: `docker: ${containerText}`,
+      tooltip: containers.map(formatContainerTooltip).filter(Boolean).join("\n"),
+      mono: true,
+    });
+  } else {
+    appendDetailField(els.killDialogDetails, "App", buildValueDetail(holder.app));
+  }
   appendDetailField(els.killDialogDetails, "Project", {
     text: projInfo.text,
     tooltip: projInfo.tooltip,
@@ -1217,6 +1635,7 @@ function handleKillApiError(err, row) {
       title: `Protected process (PID ${row.holder.pid})`,
       message: err.message,
       cliCommand: buildAllowSystemCliCommand(row),
+      hints: getRowHints(row),
     });
     return;
   }
@@ -1500,6 +1919,145 @@ async function retryConnection() {
   }
 }
 
+async function copyTextWithFeedback(text, successMsg = "Copied to clipboard.") {
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(successMsg, "success", 2500);
+  } catch {
+    showToast("Select and copy the text manually.", "info", 3000);
+  }
+}
+
+/* ---------- Free-Port Finder (§4.3 & §5) ---------- */
+
+function setFreePopoverOpen(open, { returnFocus = false } = {}) {
+  state.freePort.open = Boolean(open);
+  els.freePortPopover.hidden = !state.freePort.open;
+  els.freePortBtn.setAttribute("aria-expanded", state.freePort.open ? "true" : "false");
+  if (state.freePort.open) {
+    els.freeStartInput.focus();
+    els.freeStartInput.select();
+  } else if (returnFocus) {
+    els.freePortBtn.focus();
+  }
+}
+
+function setFreeProto(proto) {
+  state.freePort.proto = proto === "udp" ? "udp" : "tcp";
+  els.freeProtoTcp.setAttribute("aria-pressed", state.freePort.proto === "tcp" ? "true" : "false");
+  els.freeProtoUdp.setAttribute("aria-pressed", state.freePort.proto === "udp" ? "true" : "false");
+}
+
+function renderFreePortsResult({ label, ports, checked = null, proto = "tcp", start = null, note = "" }) {
+  const validPorts = Array.isArray(ports) ? ports.filter((p) => typeof p === "number" && p > 0) : [];
+  if (validPorts.length === 0) {
+    els.freeResultBox.hidden = true;
+    state.freePort.copyText = "";
+    return;
+  }
+
+  els.freeResultLabel.textContent = label || (validPorts.length === 1 ? "Free port" : "Free ports");
+  els.freePortsList.replaceChildren();
+  for (const p of validPorts) {
+    const chip = document.createElement("code");
+    chip.className = "free-port-chip";
+    chip.textContent = String(p);
+    els.freePortsList.appendChild(chip);
+  }
+
+  state.freePort.copyText = validPorts.join(" ");
+  els.freeCopyBtn.hidden = false;
+
+  if (typeof checked === "number") {
+    const protoUpper = String(proto || "tcp").toUpperCase();
+    const startPart = typeof start === "number" ? ` from ${start}` : "";
+    els.freeCheckedMeta.textContent = `Checked ${checked} ${checked === 1 ? "port" : "ports"} (${protoUpper}${startPart})`;
+    els.freeCheckedMeta.hidden = false;
+  } else {
+    els.freeCheckedMeta.textContent = "";
+    els.freeCheckedMeta.hidden = true;
+  }
+
+  const noteStr =
+    typeof note === "string" && note
+      ? note
+      : "Ports were free at check time; another process may take them at any moment.";
+  els.freeNoteText.textContent = noteStr;
+  els.freeResultBox.hidden = false;
+}
+
+async function submitFreePortSearch(event) {
+  if (event) {
+    event.preventDefault();
+  }
+  if (state.freePort.busy) {
+    return;
+  }
+
+  const startRaw = els.freeStartInput.value.trim();
+  const countRaw = els.freeCountInput.value.trim() || "1";
+  const proto = state.freePort.proto;
+
+  els.freeErrorMsg.textContent = "";
+  els.freeErrorMsg.hidden = true;
+  state.freePort.busy = true;
+  els.freeSubmitBtn.disabled = true;
+  els.freeSubmitBtn.textContent = "Finding…";
+
+  try {
+    const qs = new URLSearchParams({
+      start: startRaw,
+      count: countRaw,
+      proto,
+    });
+    const res = await apiRequest(`/api/v1/free?${qs.toString()}`);
+    const ports = res && Array.isArray(res.ports) ? res.ports : [];
+    renderFreePortsResult({
+      label: ports.length === 1 ? "Free port" : `Free ports (${ports.length})`,
+      ports,
+      checked: res && typeof res.checked === "number" ? res.checked : null,
+      proto: (res && res.proto) || proto,
+      start: res && typeof res.start === "number" ? res.start : null,
+      note: (res && res.note) || "",
+    });
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) {
+      setFreePopoverOpen(false);
+      handleUnauthorized();
+      return;
+    }
+    const msg = err instanceof Error ? err.message : "Failed to check free ports.";
+    els.freeErrorMsg.textContent = msg;
+    els.freeErrorMsg.hidden = false;
+
+    const payload = err instanceof ApiError && err.payload && typeof err.payload === "object" ? err.payload : null;
+    const partialPorts =
+      payload && Array.isArray(payload.ports)
+        ? payload.ports
+        : payload && payload.error && Array.isArray(payload.error.ports)
+        ? payload.error.ports
+        : [];
+    if (err instanceof ApiError && err.code === "none_free" && partialPorts.length > 0) {
+      renderFreePortsResult({
+        label: `Partial free ports (${partialPorts.length})`,
+        ports: partialPorts,
+        checked: payload && typeof payload.checked === "number" ? payload.checked : null,
+        proto: (payload && payload.proto) || proto,
+        start: payload && typeof payload.start === "number" ? payload.start : null,
+        note: (payload && payload.note) || "",
+      });
+    } else {
+      els.freeResultBox.hidden = true;
+      state.freePort.copyText = "";
+    }
+  } finally {
+    state.freePort.busy = false;
+    els.freeSubmitBtn.disabled = false;
+    els.freeSubmitBtn.textContent = "Find";
+  }
+}
+
 /* ---------- Event Wiring ---------- */
 
 function setFilterButtonState(button, active) {
@@ -1588,14 +2146,56 @@ function bindEvents() {
     hideRefusalBanner();
   });
 
-  els.refusalCopyBtn.addEventListener("click", async () => {
+  els.refusalCopyBtn.addEventListener("click", () => {
     const cmd = els.refusalCliCmd.textContent;
-    if (!cmd) return;
-    try {
-      await navigator.clipboard.writeText(cmd);
-      showToast("CLI command copied to clipboard.", "success", 2500);
-    } catch {
-      showToast("Select and copy the command manually.", "info", 3000);
+    if (cmd) {
+      copyTextWithFeedback(cmd, "CLI command copied to clipboard.");
+    }
+  });
+
+  els.killDialogDockerCopy.addEventListener("click", () => {
+    const cmd = els.killDialogDockerCmd.textContent;
+    if (cmd) {
+      copyTextWithFeedback(cmd, `Copied: ${cmd}`);
+    }
+  });
+
+  // Free-port popover events
+  els.freePortBtn.addEventListener("click", () => {
+    setFreePopoverOpen(!state.freePort.open);
+  });
+
+  els.freeCloseBtn.addEventListener("click", () => {
+    setFreePopoverOpen(false, { returnFocus: true });
+  });
+
+  els.freeProtoTcp.addEventListener("click", () => {
+    setFreeProto("tcp");
+  });
+
+  els.freeProtoUdp.addEventListener("click", () => {
+    setFreeProto("udp");
+  });
+
+  els.freePortForm.addEventListener("submit", (event) => {
+    submitFreePortSearch(event);
+  });
+
+  els.freeCopyBtn.addEventListener("click", () => {
+    if (state.freePort.copyText) {
+      copyTextWithFeedback(
+        state.freePort.copyText,
+        `Copied port${state.freePort.copyText.includes(" ") ? "s" : ""}: ${state.freePort.copyText}`
+      );
+    }
+  });
+
+  document.addEventListener("mousedown", (event) => {
+    if (!state.freePort.open) return;
+    const target = event.target instanceof Node ? event.target : null;
+    if (!target) return;
+    if (!els.freePortPopover.contains(target) && !els.freePortBtn.contains(target)) {
+      setFreePopoverOpen(false);
     }
   });
 
@@ -1718,7 +2318,10 @@ function bindEvents() {
     const inInput = activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT";
 
     if (event.key === "Escape") {
-      if (inInput && document.activeElement === els.searchInput && state.search) {
+      if (state.freePort.open) {
+        event.preventDefault();
+        setFreePopoverOpen(false, { returnFocus: true });
+      } else if (inInput && document.activeElement === els.searchInput && state.search) {
         state.search = "";
         els.searchInput.value = "";
         els.searchClearBtn.hidden = true;

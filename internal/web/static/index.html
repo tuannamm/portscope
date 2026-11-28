@@ -19,6 +19,7 @@
           <h1 class="brand-title">PortScope</h1>
           <span id="meta-version" class="meta-pill" hidden></span>
           <span id="meta-user" class="meta-pill meta-pill-subtle" hidden></span>
+          <span id="meta-docker" class="meta-pill meta-pill-subtle" hidden></span>
         </div>
 
         <div class="status-cluster">
@@ -46,12 +47,12 @@
 
       <div class="topbar-row topbar-controls-row" role="search" aria-label="Filter listening ports">
         <div class="search-wrap">
-          <label class="sr-only" for="search-input">Search ports, processes, apps, projects, or arguments</label>
+          <label class="sr-only" for="search-input">Search ports, processes, apps, containers, projects, or arguments</label>
           <input
             id="search-input"
             class="search-input"
             type="search"
-            placeholder="Search port, process, app, path, argv… (/)"
+            placeholder="Search port, process, app, container, path, argv… (/)"
             autocomplete="off"
             spellcheck="false"
           >
@@ -68,6 +69,89 @@
           <button id="filter-tcp" type="button" class="btn btn-filter" aria-pressed="false">TCP</button>
           <button id="filter-udp" type="button" class="btn btn-filter" aria-pressed="false">UDP</button>
           <button id="filter-mine" type="button" class="btn btn-filter" aria-pressed="false">Mine</button>
+        </div>
+
+        <div class="free-port-wrap">
+          <button
+            id="free-port-btn"
+            type="button"
+            class="btn btn-secondary"
+            aria-expanded="false"
+            aria-controls="free-port-popover"
+          >
+            Find free port
+          </button>
+
+          <div
+            id="free-port-popover"
+            class="free-popover"
+            role="region"
+            aria-label="Find free port"
+            hidden
+          >
+            <div class="free-popover-header">
+              <strong class="free-popover-title">Find free port</strong>
+              <button
+                id="free-close-btn"
+                type="button"
+                class="btn btn-ghost btn-icon"
+                aria-label="Close free port finder"
+              >×</button>
+            </div>
+
+            <form id="free-port-form" class="free-form" novalidate>
+              <div class="free-form-row">
+                <div class="free-field">
+                  <label class="free-field-label" for="free-start-input">Start</label>
+                  <input
+                    id="free-start-input"
+                    class="free-input"
+                    type="number"
+                    min="1"
+                    max="65535"
+                    value="3000"
+                    required
+                  >
+                </div>
+
+                <div class="free-field free-field-count">
+                  <label class="free-field-label" for="free-count-input">Count</label>
+                  <input
+                    id="free-count-input"
+                    class="free-input"
+                    type="number"
+                    min="1"
+                    max="20"
+                    value="1"
+                  >
+                </div>
+
+                <div class="free-field">
+                  <span class="free-field-label">Proto</span>
+                  <div class="filter-group" role="group" aria-label="Free port protocol">
+                    <button id="free-proto-tcp" type="button" class="btn btn-filter btn-sm" aria-pressed="true">TCP</button>
+                    <button id="free-proto-udp" type="button" class="btn btn-filter btn-sm" aria-pressed="false">UDP</button>
+                  </div>
+                </div>
+
+                <div class="free-field free-field-submit">
+                  <button id="free-submit-btn" type="submit" class="btn btn-primary">Find</button>
+                </div>
+              </div>
+            </form>
+
+            <p id="free-error-msg" class="free-error" role="alert" hidden></p>
+
+            <div id="free-result-box" class="free-result-box" hidden>
+              <div class="free-result-header">
+                <span id="free-result-label" class="free-result-label">Free port</span>
+                <button id="free-copy-btn" type="button" class="btn btn-secondary btn-sm">Copy</button>
+              </div>
+              <div id="free-ports-list" class="free-ports-list"></div>
+              <p id="free-checked-meta" class="free-checked-meta"></p>
+              <p id="free-note-text" class="free-note-text"></p>
+            </div>
+          </div>
         </div>
 
         <div id="row-count" class="row-count" aria-live="polite"></div>
@@ -94,6 +178,7 @@
       <div class="banner-body">
         <strong id="refusal-title" class="banner-title">Termination refused</strong>
         <p id="refusal-message" class="banner-text"></p>
+        <div id="refusal-hints" class="hint-list" hidden></div>
         <div id="refusal-cli-wrap" class="cli-hint-wrap" hidden>
           <span class="cli-hint-label">Use the CLI to override:</span>
           <code id="refusal-cli-cmd" class="cli-hint-code"></code>
@@ -161,6 +246,11 @@
                 title="Reported owner; holder list may be incomplete"
                 hidden
               >*</span>
+              <span
+                id="drawer-hint-badge"
+                class="hint-badge"
+                hidden
+              >ⓘ</span>
             </div>
             <p id="drawer-socket-summary" class="drawer-subtitle"></p>
           </div>
@@ -179,6 +269,15 @@
         </div>
 
         <div class="drawer-body">
+          <div id="drawer-hints-section" class="drawer-hints-section" hidden></div>
+
+          <div id="drawer-containers-section" class="drawer-containers-section" hidden>
+            <div class="detail-argv-header">
+              <span class="detail-label">Containers</span>
+            </div>
+            <div id="drawer-containers-list" class="containers-list"></div>
+          </div>
+
           <dl id="drawer-fields" class="detail-grid"></dl>
 
           <div class="detail-argv-section">
@@ -215,6 +314,14 @@
         <div id="kill-dialog-warnings" class="modal-warnings" role="alert" hidden>
           <p class="modal-warnings-heading">Warning</p>
           <ul id="kill-dialog-warnings-list" class="modal-warnings-list"></ul>
+        </div>
+
+        <div id="kill-dialog-docker-stop" class="modal-docker-stop" hidden>
+          <span class="cli-hint-label">Suggestion: stop only the container instead:</span>
+          <div class="cli-hint-wrap">
+            <code id="kill-dialog-docker-cmd" class="cli-hint-code"></code>
+            <button id="kill-dialog-docker-copy" type="button" class="btn btn-secondary btn-sm">Copy</button>
+          </div>
         </div>
 
         <dl id="kill-dialog-details" class="modal-detail-grid"></dl>
