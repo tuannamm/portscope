@@ -472,28 +472,50 @@ function formatContainerTooltip(c) {
   return parts.join(" · ");
 }
 
+const DOCKER_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
+const DOCKER_HEX_ID_RE = /^[a-fA-F0-9]{12,64}$/;
+
+function shellSingleQuote(str) {
+  return `'${String(str).replace(/'/g, "'\\''")}'`;
+}
+
+function selectDockerStopTarget(c) {
+  if (!c || typeof c !== "object") {
+    return "";
+  }
+  const rawName = typeof c.name === "string" ? c.name.trim() : "";
+  const rawId = typeof c.id === "string" ? c.id.trim() : "";
+  const hexId = DOCKER_HEX_ID_RE.test(rawId) ? rawId.slice(0, 12) : "";
+
+  if (rawName && DOCKER_NAME_RE.test(rawName)) {
+    return rawName;
+  }
+  if (hexId) {
+    return hexId;
+  }
+  if (rawName) {
+    return rawName;
+  }
+  return rawId ? rawId.slice(0, 12) : "";
+}
+
 function buildDockerStopCommand(containers) {
   if (!Array.isArray(containers) || containers.length === 0) {
     return "";
   }
   const seen = new Set();
-  const targets = [];
+  const quotedTargets = [];
   for (const c of containers) {
-    const t =
-      c && typeof c.name === "string" && c.name.trim()
-        ? c.name.trim()
-        : c && typeof c.id === "string" && c.id.trim()
-        ? c.id.trim().slice(0, 12)
-        : "";
-    if (t && !seen.has(t)) {
-      seen.add(t);
-      targets.push(t);
+    const target = selectDockerStopTarget(c);
+    if (target && !seen.has(target)) {
+      seen.add(target);
+      quotedTargets.push(shellSingleQuote(target));
     }
   }
-  if (targets.length === 0) {
+  if (quotedTargets.length === 0) {
     return "";
   }
-  return `docker stop ${targets.join(" ")}`;
+  return `docker stop ${quotedTargets.join(" ")}`;
 }
 
 function getRowHints(row) {
@@ -1313,6 +1335,9 @@ function renderDetailDrawer() {
           ? `${c.container_port}/${socket.proto}${c.exact === false ? " (inferred)" : ""}`
           : "—"
       );
+      if (stopCmd) {
+        addRow("Stop", stopCmd);
+      }
 
       card.appendChild(grid);
       els.drawerContainersList.appendChild(card);
