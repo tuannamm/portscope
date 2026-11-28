@@ -479,7 +479,8 @@ function renderMeta() {
     return;
   }
   if (state.meta.version) {
-    els.metaVersion.textContent = `v${state.meta.version}`;
+    const ver = String(state.meta.version);
+    els.metaVersion.textContent = /^\d/.test(ver) ? `v${ver}` : ver;
     els.metaVersion.hidden = false;
   }
   if (state.meta.user) {
@@ -1156,8 +1157,8 @@ function handleKillApiError(err, row) {
   }
   if (err instanceof ApiError && err.code === "protected") {
     showRefusalBanner({
-      title: `Protected system process (PID ${row.holder.pid})`,
-      message: `${err.message}. Web kill does not permit terminating system processes.`,
+      title: `Protected process (PID ${row.holder.pid})`,
+      message: err.message,
       cliCommand: buildAllowSystemCliCommand(row),
     });
     return;
@@ -1180,7 +1181,6 @@ async function initiateKillFlow(row, triggerEl) {
     showRefusalBanner({
       title: `Cannot verify process identity (PID ${row.holder.pid})`,
       message: `Start time is unknown (${reason}), so safe web termination cannot proceed.`,
-      cliCommand: buildAllowSystemCliCommand(row),
     });
     return;
   }
