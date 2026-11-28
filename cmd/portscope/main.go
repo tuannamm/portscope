@@ -99,6 +99,19 @@ func run(args []string) error {
 	if cmd == "ui" {
 		return runUI(args)
 	}
+	switch cmd {
+	case "free":
+		return runFree(args)
+	case "install":
+		return runInstall(args)
+	case "uninstall":
+		return runUninstall(args)
+	case "version":
+		return runVersion(args, os.Stdout)
+	}
+	if cmd == "ls" && len(args) == 1 && args[0] == "--version" {
+		return runVersion(nil, os.Stdout)
+	}
 	if cmd == "kill" {
 		return runKill(args)
 	}

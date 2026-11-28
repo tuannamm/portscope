@@ -16,9 +16,6 @@ import (
 	"github.com/tuannamm/portscope/internal/web"
 )
 
-// version is reported by the web API; override with -ldflags "-X main.version=1.2.3".
-var version = "0.2.0-dev"
-
 func newToken() (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {

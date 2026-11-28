@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tuannamm/portscope/internal/freeport"
 	"github.com/tuannamm/portscope/internal/kill"
 	"github.com/tuannamm/portscope/internal/model"
 	"github.com/tuannamm/portscope/internal/scan"
@@ -42,6 +43,7 @@ type Config struct {
 	Static  fs.FS                                       // defaults to the embedded static directory
 	Scan    func(context.Context) (model.Result, error) // defaults to scan.Scan
 	Sys     kill.Signaller                              // defaults to kill.System{}
+	Bind    freeport.Binder                             // bind test for /api/v1/free; defaults to freeport.CanBind
 	Logf    func(string, ...any)                        // optional diagnostics sink
 	Now     func() time.Time                            // defaults to time.Now
 }
@@ -77,6 +79,9 @@ func New(cfg Config) *Server {
 	}
 	if cfg.Sys == nil {
 		cfg.Sys = kill.System{}
+	}
+	if cfg.Bind == nil {
+		cfg.Bind = freeport.CanBind
 	}
 	if cfg.Logf == nil {
 		cfg.Logf = func(string, ...any) {}
@@ -264,6 +269,12 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.handleSockets(w, r, port)
+	case p == "/api/v1/free":
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w, "GET")
+			return
+		}
+		s.handleFree(w, r)
 	case p == "/api/v1/kill":
 		if r.Method != http.MethodPost {
 			methodNotAllowed(w, "POST")
