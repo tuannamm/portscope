@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tuannamm/portscope/internal/classify"
 	"github.com/tuannamm/portscope/internal/docker"
 	"github.com/tuannamm/portscope/internal/freeport"
 	"github.com/tuannamm/portscope/internal/kill"
@@ -63,13 +64,14 @@ type Server struct {
 }
 
 type metaResponse struct {
-	Version      string        `json:"version"`
-	ServerPID    int           `json:"server_pid"`
-	UID          int           `json:"uid"`
-	User         string        `json:"user"`
-	Home         string        `json:"home"`
-	RefreshMinMS int           `json:"refresh_min_ms"`
-	Docker       docker.Status `json:"docker"`
+	EphemeralPorts classify.PortRange `json:"ephemeral_ports"`
+	Version        string             `json:"version"`
+	ServerPID      int                `json:"server_pid"`
+	UID            int                `json:"uid"`
+	User           string             `json:"user"`
+	Home           string             `json:"home"`
+	RefreshMinMS   int                `json:"refresh_min_ms"`
+	Docker         docker.Status      `json:"docker"`
 }
 
 // New builds a Server. It panics on an empty token, which would disable auth.
@@ -121,7 +123,7 @@ func New(cfg Config) *Server {
 		name = u.Username
 	}
 	home, _ := os.UserHomeDir()
-	s.meta = metaResponse{Version: cfg.Version, ServerPID: os.Getpid(), UID: os.Getuid(), User: name, Home: home, RefreshMinMS: refreshMinMS}
+	s.meta = metaResponse{EphemeralPorts: classify.EphemeralPorts(), Version: cfg.Version, ServerPID: os.Getpid(), UID: os.Getuid(), User: name, Home: home, RefreshMinMS: refreshMinMS}
 	return s
 }
 

@@ -29,27 +29,31 @@ type Container struct {
 }
 
 type Holder struct {
-	PID          int              `json:"pid"`
-	Name         Value[string]    `json:"name"`
-	UID          Value[uint32]    `json:"uid"`
-	User         Value[string]    `json:"user"`
-	PPID         Value[int]       `json:"ppid"`
-	Start        Value[time.Time] `json:"start"`
-	Argv         Value[[]string]  `json:"argv"`
-	Executable   Value[string]    `json:"executable"`
-	Cwd          Value[string]    `json:"cwd"`
-	App          Value[string]    `json:"app"`
-	Branch       Value[string]    `json:"branch"`
-	Hints        []Hint           `json:"hints,omitempty"`
-	ReportedOnly bool             `json:"reported_only,omitempty"`
+	Category       string           `json:"category"`
+	CategoryReason string           `json:"category_reason"`
+	PID            int              `json:"pid"`
+	Name           Value[string]    `json:"name"`
+	UID            Value[uint32]    `json:"uid"`
+	User           Value[string]    `json:"user"`
+	PPID           Value[int]       `json:"ppid"`
+	Start          Value[time.Time] `json:"start"`
+	Argv           Value[[]string]  `json:"argv"`
+	Executable     Value[string]    `json:"executable"`
+	Cwd            Value[string]    `json:"cwd"`
+	App            Value[string]    `json:"app"`
+	Branch         Value[string]    `json:"branch"`
+	Hints          []Hint           `json:"hints,omitempty"`
+	ReportedOnly   bool             `json:"reported_only,omitempty"`
 }
 type Socket struct {
-	Proto      string      `json:"proto"`
-	Family     string      `json:"family"`
-	Address    string      `json:"address"`
-	Port       int         `json:"port"`
-	Holders    []Holder    `json:"holders"`
-	Containers []Container `json:"containers,omitempty"`
+	HiddenByDefault bool        `json:"hidden_by_default,omitempty"`
+	HiddenReason    string      `json:"hidden_reason,omitempty"`
+	Proto           string      `json:"proto"`
+	Family          string      `json:"family"`
+	Address         string      `json:"address"`
+	Port            int         `json:"port"`
+	Holders         []Holder    `json:"holders"`
+	Containers      []Container `json:"containers,omitempty"`
 }
 type Result struct {
 	Sockets  []Socket `json:"sockets"`

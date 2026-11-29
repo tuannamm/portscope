@@ -3,10 +3,12 @@ package scan
 import (
 	"context"
 	"fmt"
+	"github.com/tuannamm/portscope/internal/classify"
 	"github.com/tuannamm/portscope/internal/docker"
 	"github.com/tuannamm/portscope/internal/hints"
 	"github.com/tuannamm/portscope/internal/model"
 	"github.com/tuannamm/portscope/internal/process"
+	"os"
 	"sort"
 )
 
@@ -87,6 +89,7 @@ func Scan(ctx context.Context) (model.Result, error) {
 			break
 		}
 	}
+	classify.Annotate(s, uint32(os.Getuid()), classify.EphemeralPorts())
 	return model.Result{Sockets: s, Warnings: w}, nil
 }
 

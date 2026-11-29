@@ -1,6 +1,7 @@
 package kill
 
 import (
+	"github.com/tuannamm/portscope/internal/classify"
 	"github.com/tuannamm/portscope/internal/model"
 	"syscall"
 	"testing"
@@ -40,5 +41,14 @@ func TestMissingPIDMessage(t *testing.T) {
 	h := model.Holder{PID: 99998, Start: model.Unknown[time.Time]("unavailable")}
 	if e := Check(f, h, false); e == nil || e.Error() != "PID 99998 not found" || f.sent {
 		t.Fatal(e)
+	}
+}
+
+func TestSharedSystemRoots(t *testing.T) {
+	for _, path := range []string{"/System", "/System/Library/test", "/usr/libexec/test", "/usr/sbin/test", "/sbin/test", "/Systematic/test", "/usr/sbin-other/test", "/usr/bin/test", "/opt/homebrew/bin/node"} {
+		category, _ := classify.Holder(model.Holder{PID: 42, UID: model.Known(uint32(502)), Executable: model.Known(path)}, 502)
+		if protected(path) != (category == "system") {
+			t.Errorf("kill and classify disagree for %s", path)
+		}
 	}
 }

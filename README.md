@@ -5,6 +5,7 @@ PortScope is a macOS command-line tool that reports listening TCP and bound UDP 
 ```sh
 go build -o portscope ./cmd/portscope
 ./portscope ls
+./portscope ls --all
 ./portscope ls --tcp --mine
 ./portscope ls --search docker --json
 ./portscope 3000
@@ -17,9 +18,24 @@ go build -o portscope ./cmd/portscope
 
 The default command is `ls`; `--udp`, `--tcp`, `--mine`, `--search`, and `--json` filter read commands. A numeric read command reports details for that port and exits nonzero if it is absent. `kill <port>` resolves ports only and refuses when the port is not in use. To target a process directly, use `kill --pid <PID>` with no port. It displays the observed holders, asks for confirmation, sends SIGTERM and waits three seconds by default. Multiple holders require `--pid` or `--all-holders`. `--yes` skips the initial confirmation; `--force` permits SIGKILL after timeout. Protected system executable paths require `--allow-system`; PID 1 and lower are always refused. Docker backend termination stops Docker as a whole. PortScope never invokes sudo.
 
+By default, `ls` hides sockets whose holders are all system processes and UDP
+sockets in macOS's ephemeral port range. A process is system when its known
+executable is under `/System`, `/usr/libexec`, `/usr/sbin` or `/sbin`, its known
+UID differs from yours, or its PID is 1 or lower. Missing metadata alone does not
+hide your processes. Mixed system/user sockets remain visible unless they are
+ephemeral UDP. The range is read from sysctl, with 49152–65535 as the fallback.
+
+Use `ls --all` to show everything, including with `--tcp`, `--udp`, `--mine` or
+`--search`. The summary counts sockets hidden by default after those filters.
+`ls --json` also filters by default and includes `hidden.system` and
+`hidden.ephemeral_udp` counts; add `--all` for the full inventory. Explicit lookups
+such as `portscope 5000` always include hidden ports and show each holder's
+category and reason. Kill protection is unchanged. The web API returns all
+sockets with visibility annotations so clients can show or hide them.
+
 The scanner combines per-process libproc file descriptors with the system netstat PCB inventory. A `*` in the table (or `reported_only` in JSON) identifies an owner reported by netstat whose holder list may be incomplete. Other owners or metadata can be unavailable due to permissions, process churn, or sandbox restrictions; the output includes visibility notes and field-specific reasons. Records are snapshots and cannot guarantee a complete or atomic view. The netstat process name is never trusted. Branch detection reads `.git/HEAD` directly, including worktrees and detached heads.
 
-Before each signal, PortScope rechecks PID and start time and refuses when identity cannot be established. This reduces PID reuse risk but cannot eliminate the race between the check and the signal. Inspect the displayed holders and warnings carefully, particularly for shared sockets and Docker. No container mapping is attempted.
+Before each signal, PortScope rechecks PID and start time and refuses when identity cannot be established. This reduces PID reuse risk but cannot eliminate the race between the check and the signal. Inspect the displayed holders and warnings carefully, particularly for shared sockets and Docker. Docker backend sockets include container names and published-port details when the Engine is reachable.
 
 Run tests with `go test ./...` and static checks with `go vet ./...`. The integration tests bind loopback ports and inspect process descriptors, so a restricted sandbox may need to be disabled for them.
 
@@ -29,7 +45,7 @@ Run tests with `go test ./...` and static checks with `go vet ./...`. The integr
 
 Every request is checked for a valid `Host`, `Origin` and `Sec-Fetch-Site`, every `/api/*` call needs the bearer token, and no CORS headers are ever sent. Killing from the web needs the PID and the process start time the page saw, so a reused PID cannot be hit by mistake. The web UI never kills system processes; use `portscope kill --allow-system` for those. The API is documented in [docs/api.md](docs/api.md).
 
-The shared kill logic lives in `internal/action`, and the server in `internal/web` (static files are embedded from `internal/web/static`). To stamp a version: `go build -ldflags "-X main.version=0.2.0" ./cmd/portscope`.
+The shared kill logic lives in `internal/action`, and the server in `internal/web` (static files are embedded from `internal/web/static`). To stamp a version: `go build -ldflags "-X main.version=0.4.0" ./cmd/portscope`.
 
 ## Free ports
 
@@ -37,6 +53,6 @@ The shared kill logic lives in `internal/action`, and the server in `internal/we
 
 ## Install, uninstall, version
 
-- `portscope version` (or `--version`) prints the version, `0.3.0` by default; set it with `-ldflags "-X main.version=..."`.
+- `portscope version` (or `--version`) prints the version, `0.4.0` by default; set it with `-ldflags "-X main.version=..."`.
 - `portscope install [--prefix DIR] [--yes]` copies the running binary to `~/.local/bin/portscope` (mode 0755, written atomically), records the path, sha256 and version in `~/Library/Application Support/PortScope/install.json`, and tells you how to add the directory to `PATH` if needed. It asks before overwriting and never uses sudo.
 - `portscope uninstall [--yes] [--dry-run] [--force]` removes only the binary named in the manifest, the manifest, and the support directory if it is then empty. It refuses when the binary no longer matches the recorded sha256 (`--force` overrides), when a `portscope ui` from that binary is still running, or when the recorded path is not a plain file named `portscope`. Without a manifest (for example after `go install`) it offers to delete the running binary only after you type `yes` (`--yes` is not enough), and refuses Homebrew Cellar, temporary-directory and Go build-cache paths; for Homebrew use `brew uninstall portscope`. `--dry-run` lists exactly what would be removed.

@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/tuannamm/portscope/internal/classify"
 	"github.com/tuannamm/portscope/internal/model"
 	"github.com/tuannamm/portscope/internal/process"
 	"golang.org/x/sys/unix"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 )
@@ -62,15 +62,7 @@ func (System) Exists(pid int) (bool, error) {
 	return false, err
 }
 
-func protected(path string) bool {
-	p := filepath.Clean(path)
-	for _, root := range []string{"/System", "/usr/libexec", "/usr/sbin", "/sbin"} {
-		if p == root || strings.HasPrefix(p, root+"/") {
-			return true
-		}
-	}
-	return false
-}
+func protected(path string) bool { return classify.SystemRoot(path) != "" }
 func Check(s Signaller, original model.Holder, allowSystem bool) error {
 	if original.PID <= 1 {
 		return Errorf(ErrProtected, "refusing PID 1 or lower")

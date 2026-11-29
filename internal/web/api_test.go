@@ -12,6 +12,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/tuannamm/portscope/internal/classify"
 	"github.com/tuannamm/portscope/internal/docker"
 	"github.com/tuannamm/portscope/internal/model"
 )
@@ -25,8 +26,13 @@ func TestMeta(t *testing.T) {
 		t.Fatal(err)
 	}
 	if m["version"] != "test" || int(m["server_pid"].(float64)) != os.Getpid() || int(m["uid"].(float64)) != os.Getuid() ||
-		m["user"] == "" || m["home"] == "" || m["refresh_min_ms"].(float64) != 1000 || len(m) != 7 {
+		m["user"] == "" || m["home"] == "" || m["refresh_min_ms"].(float64) != 1000 || len(m) != 8 {
 		t.Fatalf("%v", m)
+	}
+	ports, ok := m["ephemeral_ports"].(map[string]any)
+	expected := classify.EphemeralPorts()
+	if !ok || len(ports) != 2 || ports["first"] != float64(expected.First) || ports["last"] != float64(expected.Last) {
+		t.Fatalf("ephemeral_ports: %+v", ports)
 	}
 	if w.Header().Get("Content-Type") != "application/json" {
 		t.Fatal(w.Header())
@@ -218,5 +224,20 @@ func TestMetaDockerIsProbedPerRequest(t *testing.T) {
 	e.do(t, req{path: "/api/v1/meta", headers: map[string]string{"Host": "evil.com"}})
 	if calls != before {
 		t.Fatal("docker probed for a refused request")
+	}
+}
+
+func TestSocketsKeepHidden(t *testing.T) {
+	r := model.Result{Sockets: []model.Socket{{Proto: "tcp", Port: 5000, Holders: []model.Holder{{PID: 1}}}, {Proto: "udp", Port: 60000, Holders: []model.Holder{{PID: 42, UID: model.Known(uint32(502))}}}}}
+	classify.Annotate(r.Sockets, 502, classify.PortRange{First: 49152, Last: 65535})
+	e := newEnv(t, newFakeSys(), r)
+	w := e.do(t, req{path: "/api/v1/sockets"})
+	expect(t, w, 200, "")
+	var got socketsResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Sockets) != 2 || got.Sockets[0].HiddenReason != "system" || got.Sockets[1].HiddenReason != "ephemeral_udp" || got.Sockets[0].Holders[0].Category != "system" || got.Sockets[1].Holders[0].Category != "user" {
+		t.Fatalf("%s", w.Body.String())
 	}
 }

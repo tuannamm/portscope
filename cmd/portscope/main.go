@@ -121,6 +121,7 @@ func run(args []string) error {
 	mine := fs.Bool("mine", false, "current user only")
 	search := fs.String("search", "", "search")
 	asJSON := fs.Bool("json", false, "JSON output")
+	showAll := fs.Bool("all", false, "show system and ephemeral UDP sockets")
 	if err := fs.Parse(orderedFlags(args, map[string]bool{"search": true})); err != nil {
 		return err
 	}
@@ -180,12 +181,22 @@ func run(args []string) error {
 		}
 	}
 	r.Sockets = filtered
+	hidden := hiddenCounts{}
+	if port == 0 {
+		r.Sockets, hidden = listVisibility(r.Sockets, *showAll)
+	}
 	if port != 0 && len(filtered) == 0 {
 		return fmt.Errorf("port %d not found", port)
 	}
 	if *asJSON {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
+		if port == 0 {
+			return enc.Encode(struct {
+				model.Result
+				Hidden hiddenCounts `json:"hidden"`
+			}{r, hidden})
+		}
 		return enc.Encode(r)
 	}
 	for _, w := range r.Warnings {
@@ -196,6 +207,7 @@ func run(args []string) error {
 			fmt.Printf("%d %s%s %s\n", s.Port, s.Proto, s.Family, s.Address)
 			for _, h := range s.Holders {
 				fmt.Printf("  PID: %d\n  Name: %s\n  User: %s (UID %s)\n  PPID: %s\n  Start: %s\n  Executable: %s\n  Argv: %s\n  CWD: %s\n  App: %s\n  Branch: %s\n", h.PID, val(h.Name), val(h.User), val(h.UID), val(h.PPID), val(h.Start), val(h.Executable), val(h.Argv), val(h.Cwd), val(h.App), val(h.Branch))
+				fmt.Printf("  Category: %s (%s)\n", h.Category, h.CategoryReason)
 				for _, hint := range h.Hints {
 					fmt.Printf("  Hint: %s\n  %s\n", hint.Message, hint.Action)
 				}
@@ -233,9 +245,41 @@ func run(args []string) error {
 		}
 	}
 	w.Flush()
+	if *showAll {
+		fmt.Fprintf(os.Stderr, "%d hidden by default (system: %d, ephemeral UDP: %d) — showing all\n", hidden.System+hidden.EphemeralUDP, hidden.System, hidden.EphemeralUDP)
+	} else {
+		fmt.Fprintf(os.Stderr, "%d hidden (system: %d, ephemeral UDP: %d) — use --all to show\n", hidden.System+hidden.EphemeralUDP, hidden.System, hidden.EphemeralUDP)
+	}
 	fmt.Fprintln(os.Stderr, "* Reported owner; holder list may be incomplete. Results are snapshots.")
 	return nil
 }
+
+// listVisibility counts sockets after the explicit list filters, preserving
+// scan annotations even when only some of a shared socket's holders are shown.
+type hiddenCounts struct {
+	System       int `json:"system"`
+	EphemeralUDP int `json:"ephemeral_udp"`
+}
+
+func listVisibility(sockets []model.Socket, all bool) ([]model.Socket, hiddenCounts) {
+	visible := make([]model.Socket, 0, len(sockets))
+	counts := hiddenCounts{}
+	for _, s := range sockets {
+		if s.HiddenByDefault {
+			switch s.HiddenReason {
+			case "system":
+				counts.System++
+			case "ephemeral_udp":
+				counts.EphemeralUDP++
+			}
+		}
+		if all || !s.HiddenByDefault {
+			visible = append(visible, s)
+		}
+	}
+	return visible, counts
+}
+
 func runKill(args []string) error { return runKillWith(args, scan.Scan, kill.System{}, confirm) }
 func runKillWith(args []string, scanner func(context.Context) (model.Result, error), sys kill.Signaller, ask func(string) bool) error {
 	fs := flag.NewFlagSet("kill", flag.ContinueOnError)

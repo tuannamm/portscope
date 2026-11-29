@@ -106,3 +106,20 @@ func TestProjectHome(t *testing.T) {
 		}
 	}
 }
+
+func TestListVisibility(t *testing.T) {
+	sockets := []model.Socket{{Port: 3000}, {Port: 5000, HiddenByDefault: true, HiddenReason: "system"}, {Port: 60000, HiddenByDefault: true, HiddenReason: "ephemeral_udp"}}
+	for _, all := range []bool{false, true} {
+		got, counts := listVisibility(sockets, all)
+		if counts.System != 1 || counts.EphemeralUDP != 1 {
+			t.Fatalf("%+v", counts)
+		}
+		want := 1
+		if all {
+			want = 3
+		}
+		if len(got) != want || len(sockets) != 3 {
+			t.Fatalf("%+v", got)
+		}
+	}
+}

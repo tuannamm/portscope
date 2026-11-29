@@ -15,7 +15,7 @@ import (
 
 func TestVersionCommand(t *testing.T) {
 	var out bytes.Buffer
-	if err := runVersion(nil, &out); err != nil || strings.TrimSpace(out.String()) != version || version != "0.3.0" {
+	if err := runVersion(nil, &out); err != nil || strings.TrimSpace(out.String()) != version || version != "0.4.0" {
 		t.Fatalf("%q %v", out.String(), err)
 	}
 	if runVersion([]string{"x"}, &out) == nil {

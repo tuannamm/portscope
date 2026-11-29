@@ -32,8 +32,9 @@ If `reason` is present the value is **unknown** and `value` must be ignored. `no
 ## `GET /api/v1/meta`
 
 ```json
-{ "version": "0.3.0", "server_pid": 4242, "uid": 502, "user": "alice",
+{ "version": "0.4.0", "server_pid": 4242, "uid": 502, "user": "alice",
   "home": "/Users/alice", "refresh_min_ms": 1000,
+  "ephemeral_ports": {"first": 49152, "last": 65535},
   "docker": {"available": true, "socket": "/Users/alice/.docker/run/docker.sock"} }
 ```
 
@@ -41,8 +42,8 @@ When Docker is unavailable, `docker` has `{"available": false, "error": "…"}` 
 
 `docker` is probed on **every** `/api/v1/meta` request, with the request context and Docker's own one-second deadline, because Docker can start or stop while the UI is open. It is not cached and is only probed for authorized requests.
 
-`version` defaults to `0.3.0`; release builds set it with
-`-ldflags "-X main.version=0.3.0"`.
+`version` defaults to `0.4.0`; release builds set it with
+`-ldflags "-X main.version=0.4.0"`.
 
 ## `GET /api/v1/sockets`
 
@@ -76,6 +77,25 @@ When Docker is unavailable, `docker` has `{"available": false, "error": "…"}` 
 ```
 
 `family` is `"4"`, `"6"` or `"46"` (dual-stack); the display label is `proto + family`, such as `tcp46`. Sockets are sorted by port, proto, address; holders by PID. `warnings` and `sockets` are always arrays, never `null`.
+
+Every holder has `category` (`"user"` or `"system"`) and an English
+`category_reason`. Positive evidence makes a holder system: PID ≤ 1, a known
+executable under `/System`, `/usr/libexec`, `/usr/sbin` or `/sbin`, or a known UID
+different from the current user's. Missing metadata alone never makes it system.
+For example, an own process without a readable executable is `"user"` with reason
+`"owned by you (executable unavailable)"`. This visibility classification does
+not change kill protection.
+
+A socket has `"hidden_by_default": true` and `"hidden_reason": "system"` if all
+its holders are system; otherwise UDP sockets in the inclusive ephemeral range
+have reason `"ephemeral_udp"`. System takes precedence. Both fields are omitted
+for visible sockets. Mixed system/user sockets remain visible unless they are
+ephemeral UDP. `/sockets` and `/ports/{port}` return the complete inventory;
+clients apply these annotations to control visibility.
+
+`meta.ephemeral_ports` reports the kernel range from
+`net.inet.ip.portrange.first` and `net.inet.ip.portrange.last`, falling back to
+49152–65535 if unavailable or invalid.
 
 A socket with a Docker backend holder and a matching published port may have
 `"containers"` (otherwise omitted):
