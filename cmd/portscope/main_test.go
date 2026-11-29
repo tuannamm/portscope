@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"github.com/tuannamm/portscope/internal/model"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -108,18 +110,38 @@ func TestProjectHome(t *testing.T) {
 }
 
 func TestListVisibility(t *testing.T) {
-	sockets := []model.Socket{{Port: 3000}, {Port: 5000, HiddenByDefault: true, HiddenReason: "system"}, {Port: 60000, HiddenByDefault: true, HiddenReason: "ephemeral_udp"}}
+	user := model.Holder{PID: 80330, Category: "user"}
+	system := model.Holder{PID: 270, Category: "system"}
+	sockets := []model.Socket{
+		{Port: 5353, Holders: []model.Holder{system, user}},
+		{Port: 5000, HiddenByDefault: true, HiddenReason: "system", Holders: []model.Holder{system, system}},
+		{Port: 60000, HiddenByDefault: true, HiddenReason: "ephemeral_udp", Holders: []model.Holder{system, user, user}},
+	}
+	before, _ := json.Marshal(sockets)
 	for _, all := range []bool{false, true} {
 		got, counts := listVisibility(sockets, all)
-		if counts.System != 1 || counts.EphemeralUDP != 1 {
-			t.Fatalf("%+v", counts)
+		if counts.System != 4 || counts.EphemeralUDP != 2 {
+			t.Fatalf("counts must be rows with system precedence: %+v", counts)
 		}
-		want := 1
 		if all {
-			want = 3
+			if !reflect.DeepEqual(got, sockets) {
+				t.Fatalf("--all dropped data: %+v", got)
+			}
+		} else {
+			if len(got) != 1 || got[0].Port != 5353 || len(got[0].Holders) != 1 || !reflect.DeepEqual(got[0].Holders[0], user) {
+				t.Fatalf("mixed socket should retain only user: %+v", got)
+			}
+			data, err := json.Marshal(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(data), `"category":"system"`) {
+				t.Fatalf("system row in default JSON: %s", data)
+			}
 		}
-		if len(got) != want || len(sockets) != 3 {
-			t.Fatalf("%+v", got)
+		after, _ := json.Marshal(sockets)
+		if string(before) != string(after) {
+			t.Fatalf("scan inventory mutated: %s", after)
 		}
 	}
 }

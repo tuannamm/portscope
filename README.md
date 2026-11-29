@@ -18,15 +18,16 @@ go build -o portscope ./cmd/portscope
 
 The default command is `ls`; `--udp`, `--tcp`, `--mine`, `--search`, and `--json` filter read commands. A numeric read command reports details for that port and exits nonzero if it is absent. `kill <port>` resolves ports only and refuses when the port is not in use. To target a process directly, use `kill --pid <PID>` with no port. It displays the observed holders, asks for confirmation, sends SIGTERM and waits three seconds by default. Multiple holders require `--pid` or `--all-holders`. `--yes` skips the initial confirmation; `--force` permits SIGKILL after timeout. Protected system executable paths require `--allow-system`; PID 1 and lower are always refused. Docker backend termination stops Docker as a whole. PortScope never invokes sudo.
 
-By default, `ls` hides sockets whose holders are all system processes and UDP
+By default, `ls` hides every system holder row and all holder rows on UDP
 sockets in macOS's ephemeral port range. A process is system when its known
 executable is under `/System`, `/usr/libexec`, `/usr/sbin` or `/sbin`, its known
 UID differs from yours, or its PID is 1 or lower. Missing metadata alone does not
-hide your processes. Mixed system/user sockets remain visible unless they are
-ephemeral UDP. The range is read from sysctl, with 49152–65535 as the fallback.
+hide your processes. On mixed system/user sockets, only the user rows remain
+visible unless the socket is ephemeral UDP. Sockets without visible rows are omitted. The range is read from sysctl, with 49152–65535 as the fallback.
 
 Use `ls --all` to show everything, including with `--tcp`, `--udp`, `--mine` or
-`--search`. The summary counts sockets hidden by default after those filters.
+`--search`. The summary counts holder rows hidden by default after those filters, with system
+rows taking precedence over ephemeral UDP.
 `ls --json` also filters by default and includes `hidden.system` and
 `hidden.ephemeral_udp` counts; add `--all` for the full inventory. Explicit lookups
 such as `portscope 5000` always include hidden ports and show each holder's

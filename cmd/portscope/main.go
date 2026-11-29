@@ -254,28 +254,50 @@ func run(args []string) error {
 	return nil
 }
 
-// listVisibility counts sockets after the explicit list filters, preserving
-// scan annotations even when only some of a shared socket's holders are shown.
 type hiddenCounts struct {
 	System       int `json:"system"`
 	EphemeralUDP int `json:"ephemeral_udp"`
 }
 
+// listVisibility filters and counts holder rows after the explicit list filters.
+// The original scan inventory and its socket annotations remain unchanged.
 func listVisibility(sockets []model.Socket, all bool) ([]model.Socket, hiddenCounts) {
 	visible := make([]model.Socket, 0, len(sockets))
 	counts := hiddenCounts{}
 	for _, s := range sockets {
-		if s.HiddenByDefault {
-			switch s.HiddenReason {
-			case "system":
+		holders := make([]model.Holder, 0, len(s.Holders))
+		for _, h := range s.Holders {
+			hidden := false
+			if h.Category == "system" {
 				counts.System++
-			case "ephemeral_udp":
+				hidden = true
+			} else if s.HiddenByDefault && s.HiddenReason == "ephemeral_udp" {
 				counts.EphemeralUDP++
+				hidden = true
+			}
+			if !hidden {
+				holders = append(holders, h)
 			}
 		}
-		if all || !s.HiddenByDefault {
+		if all {
 			visible = append(visible, s)
+			continue
 		}
+		if len(holders) == 0 {
+			continue
+		}
+		s.Holders = holders
+		hasBackend := false
+		for _, h := range holders {
+			if h.Executable.Reason == "" && docker.IsBackend(h.Executable.Value) {
+				hasBackend = true
+				break
+			}
+		}
+		if !hasBackend {
+			s.Containers = nil
+		}
+		visible = append(visible, s)
 	}
 	return visible, counts
 }

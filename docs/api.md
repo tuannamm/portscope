@@ -91,7 +91,12 @@ its holders are system; otherwise UDP sockets in the inclusive ephemeral range
 have reason `"ephemeral_udp"`. System takes precedence. Both fields are omitted
 for visible sockets. Mixed system/user sockets remain visible unless they are
 ephemeral UDP. `/sockets` and `/ports/{port}` return the complete inventory;
-clients apply these annotations to control visibility.
+clients apply these annotations to control visibility. By default, clients must
+also hide every holder row with `category == "system"`, including on mixed
+system/user sockets. Drop sockets with no remaining visible holders. Hidden
+counts are per holder row, with system taking precedence over ephemeral UDP.
+The CLI applies the same row filtering to `ls` and `ls --json`; `--all` preserves
+the full inventory.
 
 `meta.ephemeral_ports` reports the kernel range from
 `net.inet.ip.portrange.first` and `net.inet.ip.portrange.last`, falling back to
