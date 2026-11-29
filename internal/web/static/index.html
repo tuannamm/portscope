@@ -69,6 +69,7 @@
           <button id="filter-tcp" type="button" class="btn btn-filter" aria-pressed="false">TCP</button>
           <button id="filter-udp" type="button" class="btn btn-filter" aria-pressed="false">UDP</button>
           <button id="filter-mine" type="button" class="btn btn-filter" aria-pressed="false">Mine</button>
+          <button id="filter-show-hidden" type="button" class="btn btn-filter" aria-pressed="false">Show hidden (0)</button>
         </div>
 
         <div class="free-port-wrap">
@@ -220,7 +221,10 @@
           <div id="empty-state" class="empty-state" hidden>
             <p id="empty-state-title" class="empty-state-title"></p>
             <p id="empty-state-message" class="empty-state-message"></p>
-            <button id="empty-clear-filters-btn" type="button" class="btn btn-secondary" hidden>Clear filters</button>
+            <div class="empty-state-actions">
+              <button id="empty-show-hidden-btn" type="button" class="btn btn-primary" hidden>Show hidden</button>
+              <button id="empty-clear-filters-btn" type="button" class="btn btn-secondary" hidden>Clear filters</button>
+            </div>
           </div>
         </div>
 

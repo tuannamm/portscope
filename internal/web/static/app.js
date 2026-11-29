@@ -32,6 +32,7 @@ const state = {
   filterTcp: false,
   filterUdp: false,
   filterMine: false,
+  showHidden: false,
   autoRefresh: true,
   refreshIntervalMs: DEFAULT_REFRESH_MS,
   refreshTimerId: null,
@@ -68,6 +69,7 @@ const els = {
   filterTcp: document.getElementById("filter-tcp"),
   filterUdp: document.getElementById("filter-udp"),
   filterMine: document.getElementById("filter-mine"),
+  filterShowHidden: document.getElementById("filter-show-hidden"),
   rowCount: document.getElementById("row-count"),
 
   freePortBtn: document.getElementById("free-port-btn"),
@@ -117,6 +119,7 @@ const els = {
   emptyState: document.getElementById("empty-state"),
   emptyStateTitle: document.getElementById("empty-state-title"),
   emptyStateMessage: document.getElementById("empty-state-message"),
+  emptyShowHiddenBtn: document.getElementById("empty-show-hidden-btn"),
   emptyClearFiltersBtn: document.getElementById("empty-clear-filters-btn"),
   reportedOnlyNote: document.getElementById("reported-only-note"),
 
@@ -654,7 +657,49 @@ function rowMatchesSearch(row, tokens) {
   return true;
 }
 
-function getFilteredRows() {
+function isRowHiddenByDefault(row) {
+  return Boolean(row && row.socket && row.socket.hidden_by_default);
+}
+
+function formatHiddenReasonBadge(row) {
+  if (!isRowHiddenByDefault(row)) {
+    return { text: "", tooltip: "", kind: "" };
+  }
+  const rawReason =
+    row.socket && typeof row.socket.hidden_reason === "string"
+      ? row.socket.hidden_reason
+      : "system";
+  if (rawReason === "ephemeral_udp") {
+    const ep =
+      state.meta &&
+      state.meta.ephemeral_ports &&
+      typeof state.meta.ephemeral_ports === "object"
+        ? state.meta.ephemeral_ports
+        : null;
+    const range =
+      ep && typeof ep.first === "number" && typeof ep.last === "number"
+        ? ` (${ep.first}–${ep.last})`
+        : "";
+    return {
+      text: "ephemeral UDP",
+      tooltip: `Hidden by default: ephemeral UDP port${range}`,
+      kind: "ephemeral",
+    };
+  }
+  const catReason =
+    row.holder &&
+    typeof row.holder.category_reason === "string" &&
+    row.holder.category_reason
+      ? ` (${row.holder.category_reason})`
+      : "";
+  return {
+    text: "system",
+    tooltip: `Hidden by default: system${catReason}`,
+    kind: "system",
+  };
+}
+
+function getMatchingRows() {
   const trimmed = state.search.trim().toLowerCase();
   const tokens = trimmed ? trimmed.split(/\s+/) : [];
   const tcpOnly = state.filterTcp && !state.filterUdp;
@@ -897,7 +942,10 @@ function createTableRow(key) {
   const procHint = document.createElement("span");
   procHint.className = "hint-badge";
   procHint.hidden = true;
-  procInner.append(procName, procReported, procHint);
+  const procHiddenBadge = document.createElement("span");
+  procHiddenBadge.className = "hidden-reason-badge";
+  procHiddenBadge.hidden = true;
+  procInner.append(procName, procReported, procHint, procHiddenBadge);
   const procSubApp = document.createElement("span");
   procSubApp.className = "process-sub-app";
   procStack.append(procInner, procSubApp);
@@ -934,6 +982,7 @@ function createTableRow(key) {
       procName,
       procReported,
       procHint,
+      procHiddenBadge,
       procSubApp,
       tdApp,
       tdProject,
@@ -1030,6 +1079,25 @@ function patchTableRow(entry, row, home, isSelected) {
     prev.hintTooltip = hintTooltip;
   }
 
+  const hiddenInfo = formatHiddenReasonBadge(row);
+  const hiddenSig = `${hiddenInfo.kind}|${hiddenInfo.text}|${hiddenInfo.tooltip}`;
+  if (prev.hiddenSig !== hiddenSig) {
+    const isHiddenDefault = Boolean(hiddenInfo.text);
+    entry.tr.classList.toggle("is-hidden-default", isHiddenDefault);
+    refs.procHiddenBadge.hidden = !isHiddenDefault;
+    refs.procHiddenBadge.textContent = hiddenInfo.text;
+    refs.procHiddenBadge.classList.toggle(
+      "hidden-reason-ephemeral",
+      hiddenInfo.kind === "ephemeral"
+    );
+    if (isHiddenDefault && hiddenInfo.tooltip) {
+      refs.procHiddenBadge.title = hiddenInfo.tooltip;
+    } else {
+      refs.procHiddenBadge.removeAttribute("title");
+    }
+    prev.hiddenSig = hiddenSig;
+  }
+
   const containers = getRowContainers(row);
   const containersSig = containers.length > 0 ? JSON.stringify(containers) : "";
   if (containersSig) {
@@ -1107,8 +1175,51 @@ function patchTableRow(entry, row, home, isSelected) {
   }
 }
 
+function updateShowHiddenButtonUI(hiddenMatching) {
+  const hiddenCount = hiddenMatching.length;
+  els.filterShowHidden.textContent = `Show hidden (${hiddenCount})`;
+  els.filterShowHidden.setAttribute("aria-pressed", state.showHidden ? "true" : "false");
+
+  let sysCount = 0;
+  let ephCount = 0;
+  for (const r of hiddenMatching) {
+    if (r.socket && r.socket.hidden_reason === "ephemeral_udp") {
+      ephCount += 1;
+    } else {
+      sysCount += 1;
+    }
+  }
+  const ep =
+    state.meta &&
+    state.meta.ephemeral_ports &&
+    typeof state.meta.ephemeral_ports === "object"
+      ? state.meta.ephemeral_ports
+      : null;
+  const rangePart =
+    ep && typeof ep.first === "number" && typeof ep.last === "number"
+      ? ` ${ep.first}–${ep.last}`
+      : "";
+  els.filterShowHidden.title =
+    hiddenCount > 0
+      ? `${hiddenCount} hidden by default (system: ${sysCount}, ephemeral UDP${rangePart}: ${ephCount})`
+      : `Show system and ephemeral UDP${rangePart} sockets`;
+}
+
 function renderTable() {
-  const visible = getFilteredRows();
+  const matching = getMatchingRows();
+  const hiddenMatching = [];
+  const visibleByDefaultMatching = [];
+  for (const row of matching) {
+    if (isRowHiddenByDefault(row)) {
+      hiddenMatching.push(row);
+    } else {
+      visibleByDefaultMatching.push(row);
+    }
+  }
+  const hiddenCount = hiddenMatching.length;
+  updateShowHiddenButtonUI(hiddenMatching);
+
+  const visible = state.showHidden ? matching : visibleByDefaultMatching;
   const home = state.meta && typeof state.meta.home === "string" ? state.meta.home : "";
   const scrollTop = els.tableScroll.scrollTop;
 
@@ -1157,6 +1268,8 @@ function renderTable() {
   const total = state.rows.length;
   if (total === 0 && !state.scannedAt) {
     els.rowCount.textContent = "";
+  } else if (!state.showHidden && hiddenCount > 0) {
+    els.rowCount.textContent = `${visible.length} ${visible.length === 1 ? "holder" : "holders"} (${hiddenCount} hidden)`;
   } else if (visible.length === total) {
     els.rowCount.textContent = `${total} ${total === 1 ? "holder" : "holders"}`;
   } else {
@@ -1169,11 +1282,22 @@ function renderTable() {
       els.emptyStateTitle.textContent = "No listening sockets found";
       els.emptyStateMessage.textContent =
         "No active TCP or UDP listening processes were reported in the last scan.";
+      els.emptyShowHiddenBtn.hidden = true;
       els.emptyClearFiltersBtn.hidden = true;
+    } else if (!state.showHidden && hiddenCount > 0) {
+      els.emptyStateTitle.textContent = `No visible matches — ${hiddenCount} hidden ${
+        hiddenCount === 1 ? "match" : "matches"
+      }.`;
+      els.emptyStateMessage.textContent =
+        "System and ephemeral UDP sockets are hidden by default.";
+      els.emptyShowHiddenBtn.textContent = "Show hidden";
+      els.emptyShowHiddenBtn.hidden = false;
+      els.emptyClearFiltersBtn.hidden = !hasActiveFilters();
     } else {
       els.emptyStateTitle.textContent = "No matching ports";
       els.emptyStateMessage.textContent =
         "Adjust your search query or active protocol/owner filters to see more results.";
+      els.emptyShowHiddenBtn.hidden = true;
       els.emptyClearFiltersBtn.hidden = !hasActiveFilters();
     }
     els.emptyState.hidden = false;
@@ -1358,6 +1482,17 @@ function renderDetailDrawer() {
   appendDetailField(els.drawerFields, "PID", { text: String(holder.pid), mono: true });
   appendDetailField(els.drawerFields, "PPID", buildValueDetail(holder.ppid, { mono: true }));
   appendDetailField(els.drawerFields, "Name", buildValueDetail(holder.name));
+  if (typeof holder.category === "string" && holder.category) {
+    const catReason =
+      typeof holder.category_reason === "string" && holder.category_reason
+        ? holder.category_reason
+        : "";
+    const catText = catReason ? `${holder.category} (${catReason})` : holder.category;
+    appendDetailField(els.drawerFields, "Category", {
+      text: catText,
+      tooltip: catText,
+    });
+  }
   appendDetailField(els.drawerFields, "User", buildValueDetail(holder.user));
   appendDetailField(els.drawerFields, "UID", buildValueDetail(holder.uid, { mono: true }));
   appendDetailField(
@@ -2132,6 +2267,18 @@ function bindEvents() {
   els.filterMine.addEventListener("click", () => {
     state.filterMine = !state.filterMine;
     setFilterButtonState(els.filterMine, state.filterMine);
+    renderTable();
+  });
+
+  els.filterShowHidden.addEventListener("click", () => {
+    state.showHidden = !state.showHidden;
+    setFilterButtonState(els.filterShowHidden, state.showHidden);
+    renderTable();
+  });
+
+  els.emptyShowHiddenBtn.addEventListener("click", () => {
+    state.showHidden = true;
+    setFilterButtonState(els.filterShowHidden, true);
     renderTable();
   });
 
