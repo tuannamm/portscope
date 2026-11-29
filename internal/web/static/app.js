@@ -657,18 +657,28 @@ function rowMatchesSearch(row, tokens) {
   return true;
 }
 
+function getRowHiddenReason(row) {
+  if (!row) {
+    return "";
+  }
+  if (row.holder && row.holder.category === "system") {
+    return "system";
+  }
+  if (row.socket && row.socket.hidden_by_default) {
+    return row.socket.hidden_reason === "ephemeral_udp" ? "ephemeral_udp" : "system";
+  }
+  return "";
+}
+
 function isRowHiddenByDefault(row) {
-  return Boolean(row && row.socket && row.socket.hidden_by_default);
+  return Boolean(getRowHiddenReason(row));
 }
 
 function formatHiddenReasonBadge(row) {
-  if (!isRowHiddenByDefault(row)) {
+  const rawReason = getRowHiddenReason(row);
+  if (!rawReason) {
     return { text: "", tooltip: "", kind: "" };
   }
-  const rawReason =
-    row.socket && typeof row.socket.hidden_reason === "string"
-      ? row.socket.hidden_reason
-      : "system";
   if (rawReason === "ephemeral_udp") {
     const ep =
       state.meta &&
@@ -1183,7 +1193,7 @@ function updateShowHiddenButtonUI(hiddenMatching) {
   let sysCount = 0;
   let ephCount = 0;
   for (const r of hiddenMatching) {
-    if (r.socket && r.socket.hidden_reason === "ephemeral_udp") {
+    if (getRowHiddenReason(r) === "ephemeral_udp") {
       ephCount += 1;
     } else {
       sysCount += 1;
